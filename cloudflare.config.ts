@@ -6,6 +6,9 @@ export default defineConfig({
     entrypoint: "vinext/server/fetch-handler",
     compatibilityDate: "2026-12-11",
     compatibilityFlags: ["nodejs_compat"],
+    // Only ihateeclass.com (a custom domain set in the dashboard) serves the app. Without these, a deploy turns workers.dev back on.
+    workersDev: false,
+    previewUrls: false,
     assets: {
       htmlHandling: "none",
       notFoundHandling: "none",

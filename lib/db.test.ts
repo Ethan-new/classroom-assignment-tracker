@@ -3,7 +3,11 @@ import assert from "node:assert/strict"
 import { addCourse, deleteCourse, deleteItem, saveAssignment, saveNote, supabase } from "./db.ts"
 
 assert.match(process.env.NEXT_PUBLIC_SUPABASE_URL!, /^http:\/\/(127\.0\.0\.1|localhost):/, "this test writes data: local Supabase only")
-const { data: auth, error } = await supabase.auth.signInWithPassword({ email: "prof.smith@yorku.ca", password: "password123" })
+const { data: auth, error } = await supabase.auth.signInWithPassword({
+  email: "prof.smith@yorku.ca",
+  password: "password123",
+  options: { captchaToken: "XXXX.DUMMY.TOKEN.XXXX" }, // what Cloudflare's test keys accept (see config.toml)
+})
 assert.ifError(error)
 const me = auth.user!.id
 const course = { id: crypto.randomUUID(), name: "Save test", code: "TEST 1", ownerId: me }

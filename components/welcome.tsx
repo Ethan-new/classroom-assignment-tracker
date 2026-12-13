@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import Link from "next/link"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -9,6 +9,7 @@ import { MonthCalendar } from "@/components/month-calendar"
 import { UpcomingList } from "@/components/upcoming-list"
 import { supabase } from "@/lib/db"
 import { type Assignment, courseColors, etToISO } from "@/lib/tracker"
+import { botCheck, loadTurnstile } from "@/lib/turnstile"
 
 type Pending = { type: "recovery"; email: string } | { type: "signup"; email: string; password: string }
 
@@ -36,29 +37,35 @@ const FormError = ({ children }: { children: string }) =>
     </p>
   )
 
+const authError = (e: { code?: string; message: string }) =>
+  e.code === "captcha_failed" ? "We couldn't check that you're not a bot. Turn off any ad blocker for this site, then try again." : e.message
+
 /** `onPasswordNotSaved`: the sign-up code was accepted but the user's password wasn't stored, so they must choose one again. */
 export function AccountForm({ signup, onPasswordNotSaved }: { signup: boolean; onPasswordNotSaved: () => void }) {
   const [error, setError] = useState("")
   const [notice, setNotice] = useState("")
   const [busy, setBusy] = useState(false)
   const [pending, setPending] = useState<Pending | null>(null) // set once a code was requested
+  const checkBox = useRef<HTMLDivElement>(null)
+  useEffect(() => void loadTurnstile(), [])
 
   async function forgotPassword(e: React.MouseEvent<HTMLButtonElement>) {
     const input = e.currentTarget.form!.elements.namedItem("email") as HTMLInputElement
     if (!input.reportValidity()) return
     const email = input.value.trim()
     setBusy(true)
-    const { error } = await supabase.auth.resetPasswordForEmail(email)
+    const { error } = await supabase.auth.resetPasswordForEmail(email, { captchaToken: await botCheck(checkBox.current!) })
     setBusy(false)
-    setError(error?.message ?? "")
+    setError(error ? authError(error) : "")
     if (!error) setPending({ type: "recovery", email })
   }
 
   async function resendCode({ type, email }: Pending) {
     setBusy(true)
-    const { error } = type === "signup" ? await supabase.auth.resend({ type, email }) : await supabase.auth.resetPasswordForEmail(email)
+    const options = { captchaToken: await botCheck(checkBox.current!) }
+    const { error } = type === "signup" ? await supabase.auth.resend({ type, email, options }) : await supabase.auth.resetPasswordForEmail(email, options)
     setBusy(false)
-    setError(error?.message ?? "")
+    setError(error ? authError(error) : "")
     setNotice(error ? "" : "We sent a new code. Use the latest one.")
   }
 
@@ -85,13 +92,14 @@ export function AccountForm({ signup, onPasswordNotSaved }: { signup: boolean; o
     const creds = { email: String(f.get("email")).trim(), password: String(f.get("password")) }
     if (signup && f.get("confirm") !== creds.password) return setError("Passwords don't match.")
     setBusy(true)
-    const { data, error } = signup ? await supabase.auth.signUp(creds) : await supabase.auth.signInWithPassword(creds)
+    const request = { ...creds, options: { captchaToken: await botCheck(checkBox.current!) } }
+    const { data, error } = signup ? await supabase.auth.signUp(request) : await supabase.auth.signInWithPassword(request)
     setBusy(false)
     // The sign-up trigger rejects non-YorkU emails, but Supabase Auth only reports a generic database error.
     if (error?.message === "Database error saving new user") setError("Sign up with your YorkU email (@yorku.ca or @my.yorku.ca).")
     else if (error?.code === "email_not_confirmed") setError("Your email isn't confirmed yet. Sign up again to get a new code.")
     else if (error?.code === "invalid_credentials") setError("Wrong email or password.")
-    else if (error) setError(error.message)
+    else if (error) setError(authError(error))
     // A session means we're in; Tracker's auth listener takes over. No session after sign-up means confirm by code first.
     else if (!data.session) {
       setError("")
@@ -104,6 +112,9 @@ export function AccountForm({ signup, onPasswordNotSaved }: { signup: boolean; o
       <Logo />
     </Link>
   )
+
+  // After the form in both views, so React keeps this element when the view changes during a check.
+  const check = <div ref={checkBox} className="mt-4" />
 
   if (pending) {
     const confirming = pending.type === "signup"
@@ -143,6 +154,7 @@ export function AccountForm({ signup, onPasswordNotSaved }: { signup: boolean; o
             </Button>
           </div>
         </form>
+        {check}
       </AuthPage>
     )
   }
@@ -175,7 +187,7 @@ export function AccountForm({ signup, onPasswordNotSaved }: { signup: boolean; o
         )}
         <FormError>{error}</FormError>
         <Button type="submit" disabled={busy}>
-          {signup ? "Sign up" : "Sign in"}
+          {busy ? "One moment…" : signup ? "Sign up" : "Sign in"}
         </Button>
         <div className="flex items-center justify-between text-sm text-muted-foreground">
           <p>
@@ -191,6 +203,7 @@ export function AccountForm({ signup, onPasswordNotSaved }: { signup: boolean; o
           )}
         </div>
       </form>
+      {check}
     </AuthPage>
   )
 }
