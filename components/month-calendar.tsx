@@ -10,13 +10,14 @@ type Props = {
   today: string
   assignments: Assignment[]
   notes: Note[]
+  done: Set<string>
   courseName: (id: string) => string
-  onAdd: (date: string) => void
+  onAdd?: (date: string) => void // undefined = read-only
   onEditAssignment: (a: Assignment) => void
   onEditNote: (n: Note) => void
 }
 
-export function MonthCalendar({ year, month, today, assignments, notes, courseName, onAdd, onEditAssignment, onEditNote }: Props) {
+export function MonthCalendar({ year, month, today, assignments, notes, done, courseName, onAdd, onEditAssignment, onEditNote }: Props) {
   const byDay = new Map<string, Assignment[]>()
   for (const a of [...assignments].sort((x, y) => x.due.localeCompare(y.due))) {
     const d = etDate(a.due)
@@ -41,10 +42,11 @@ export function MonthCalendar({ year, month, today, assignments, notes, courseNa
             return (
               <div
                 key={day}
-                onClick={(e) => e.target === e.currentTarget && onAdd(day)}
+                onClick={(e) => e.target === e.currentTarget && onAdd?.(day)}
                 className={cn(
-                  "group flex min-h-28 min-w-0 cursor-pointer flex-col gap-1 border-r p-1 last:border-r-0 sm:p-1.5",
+                  "group flex min-h-28 min-w-0 flex-col gap-1 border-r p-1 last:border-r-0 sm:p-1.5",
                   !inMonth && "bg-muted/30",
+                  onAdd && "cursor-pointer",
                 )}
               >
                 <div className="flex items-center justify-between">
@@ -57,20 +59,21 @@ export function MonthCalendar({ year, month, today, assignments, notes, courseNa
                   >
                     {Number(day.slice(8))}
                   </span>
-                  <button
+                  {onAdd && <button
                     type="button"
                     aria-label={`Add on ${formatDay(day, { month: "long", day: "numeric" })}`}
                     onClick={() => onAdd(day)}
                     className="rounded p-0.5 text-muted-foreground opacity-0 group-hover:opacity-100 hover:bg-muted focus-visible:opacity-100"
                   >
                     <Plus className="size-3.5" />
-                  </button>
+                  </button>}
                 </div>
                 {dayNotes.map((n) => (
                   <button
                     key={n.id}
                     type="button"
                     onClick={() => onEditNote(n)}
+                    title={`${courseName(n.courseId)}: ${n.text}`}
                     className="flex items-start gap-1 rounded px-1 text-left text-[11px] italic leading-tight text-muted-foreground hover:bg-muted"
                   >
                     <StickyNote className="mt-px size-3 shrink-0" />
@@ -83,7 +86,7 @@ export function MonthCalendar({ year, month, today, assignments, notes, courseNa
                     type="button"
                     onClick={() => onEditAssignment(a)}
                     title={`${courseName(a.courseId)}: ${a.title}, due ${etTime(a.due)} ET`}
-                    className={cn("truncate rounded border px-1 py-0.5 text-left text-[11px] leading-tight", courseColor(courseName(a.courseId)))}
+                    className={cn("truncate rounded border px-1 py-0.5 text-left text-[11px] leading-tight", courseColor(courseName(a.courseId)), done.has(a.id) && "line-through opacity-60")}
                   >
                     <span className="hidden font-medium sm:inline">{shortTime(a.due)} · </span>
                     {a.title}

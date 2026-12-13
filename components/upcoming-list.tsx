@@ -7,6 +7,7 @@ type Props = {
   now: string
   assignments: Assignment[]
   notes: Note[]
+  done: Set<string>
   courseName: (id: string) => string
   onEditAssignment: (a: Assignment) => void
   onEditNote: (n: Note) => void
@@ -17,9 +18,9 @@ function relative(today: string, date: string) {
   return n === 0 ? "Today" : n === 1 ? "Tomorrow" : `in ${n} days`
 }
 
-export function UpcomingList({ today, now, assignments, notes, courseName, onEditAssignment, onEditNote }: Props) {
+export function UpcomingList({ today, now, assignments, notes, done, courseName, onEditAssignment, onEditNote }: Props) {
   const sorted = [...assignments].sort((a, b) => a.due.localeCompare(b.due))
-  const overdue = sorted.filter((a) => a.due < now)
+  const overdue = sorted.filter((a) => a.due < now && !done.has(a.id))
   const upcoming = sorted.filter((a) => a.due >= now)
   const days = [...new Set([...upcoming.map((a) => etDate(a.due)), ...notes.map((n) => n.date).filter((d) => d >= today)])].sort()
 
@@ -30,8 +31,8 @@ export function UpcomingList({ today, now, assignments, notes, courseName, onEdi
         onClick={() => onEditAssignment(a)}
         className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left hover:bg-muted"
       >
-        <span className={cn("shrink-0 rounded border px-1.5 py-0.5 text-xs font-medium", courseColor(courseName(a.courseId)))}>{courseName(a.courseId)}</span>
-        <span className="min-w-0 flex-1 truncate font-medium">{a.title}</span>
+        <span className={cn("max-w-2/5 shrink-0 truncate rounded border px-1.5 py-0.5 text-xs font-medium", courseColor(courseName(a.courseId)))}>{courseName(a.courseId)}</span>
+        <span className={cn("min-w-0 flex-1 truncate font-medium", done.has(a.id) && "text-muted-foreground line-through")}>{a.title}</span>
         <span className="shrink-0 text-xs text-muted-foreground">
           {showDate && `${formatDay(etDate(a.due))}, `}
           {etTime(a.due)}
@@ -66,6 +67,7 @@ export function UpcomingList({ today, now, assignments, notes, courseName, onEdi
                     className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm italic text-muted-foreground hover:bg-muted"
                   >
                     <StickyNote className="size-4 shrink-0" />
+                    <span className="not-italic font-medium">{courseName(n.courseId)}:</span>
                     {n.text}
                   </button>
                 </li>

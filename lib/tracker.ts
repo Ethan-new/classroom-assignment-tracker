@@ -1,9 +1,12 @@
-// Shapes mirror the future Supabase tables: assignments.due is timestamptz, notes.date is date.
+// Shapes mirror the Supabase tables (supabase/migrations): assignments.due is timestamptz, notes.date is date.
 export type Course = {
   id: string
   name: string
-  code?: string // e.g. "ENGL 201"
+  code: string // e.g. "ENGL 201"
   instructor?: string
+  term?: string // e.g. "Fall 2026"
+  ownerId: string
+  creator?: string // the creator's display name, if the owner set one
 }
 
 export type Resource = {
@@ -11,8 +14,9 @@ export type Resource = {
   courseId: string
   kind: "syllabus" | "reading"
   title: string
-  url: string // https link, or a blob: URL for an uploaded file
+  url: string // https link, or a short-lived signed URL of an uploaded file (see lib/db.ts)
   fileName?: string
+  storagePath?: string // set for uploaded files: their path in the storage bucket
   week?: number // readings only; undefined = not tied to a week
 }
 
@@ -26,6 +30,7 @@ export type Assignment = {
 
 export type Note = {
   id: string
+  courseId: string
   date: string // YYYY-MM-DD (ET calendar day)
   text: string
 }
@@ -106,36 +111,6 @@ export function courseColor(course: string) {
   return PALETTE[h % PALETTE.length]
 }
 
-export function sampleData(today = todayET()) {
-  const due = (n: number, time = "23:59") => etToISO(addDays(today, n), time)
-  const courses: Course[] = [
-    { id: "calc", code: "MATH 152", name: "Calculus II", instructor: "Dr. Rivera" },
-    { id: "chem", code: "CHEM 101", name: "Chemistry", instructor: "Prof. Okafor" },
-    { id: "lit", code: "ENGL 201", name: "English Lit", instructor: "Ms. Chen" },
-    { id: "cs", code: "CS 110", name: "Intro to CS", instructor: "Mr. Patel" },
-  ]
-  const assignments: Assignment[] = [
-    { id: "a1", title: "Problem Set 4", courseId: "calc", due: due(-2) },
-    { id: "a2", title: "Lab report: titration", courseId: "chem", due: due(0, "17:00") },
-    { id: "a3", title: "Reading response ch. 7", courseId: "lit", due: due(1) },
-    { id: "a4", title: "Problem Set 5", courseId: "calc", due: due(5) },
-    { id: "a5", title: "Group project proposal", courseId: "cs", due: due(3, "12:00"), description: "One page, submit as PDF." },
-    { id: "a6", title: "Essay 2 draft", courseId: "lit", due: due(9) },
-    { id: "a7", title: "Midterm study guide", courseId: "chem", due: due(12, "09:00") },
-    { id: "a8", title: "Recursion exercises", courseId: "cs", due: due(16) },
-  ]
-  const notes: Note[] = [
-    { id: "n1", date: addDays(today, 2), text: "No class: faculty day" },
-    { id: "n2", date: addDays(today, 6), text: "Review session 6pm, room 204" },
-    { id: "n3", date: addDays(today, 13), text: "Chem midterm" },
-  ]
-  const resources: Resource[] = [
-    { id: "r1", courseId: "lit", kind: "reading", week: 1, title: "Pride and Prejudice (Project Gutenberg)", url: "https://www.gutenberg.org/ebooks/1342" },
-    { id: "r2", courseId: "lit", kind: "reading", week: 2, title: "Sense and Sensibility (Project Gutenberg)", url: "https://www.gutenberg.org/ebooks/161" },
-  ]
-  return { courses, assignments, notes, resources }
-}
-
 /** Format a "YYYY-MM-DD" day (no time zone shift), e.g. "Thu, Dec 10". */
 export const formatDay = (date: string, opts: Intl.DateTimeFormatOptions = { weekday: "short", month: "short", day: "numeric" }) =>
   new Intl.DateTimeFormat("en-US", { ...opts, timeZone: "UTC" }).format(parse(date))
@@ -154,6 +129,12 @@ export function groupByWeek(readings: Resource[]) {
   return [...groups].sort(([a], [b]) => (a ?? Infinity) - (b ?? Infinity))
 }
 
-// Uploads open as same-origin blob: URLs, so HTML/SVG would run script as the app; allow only inert types.
+// Inert document/image types only (no HTML/SVG); keep in step with the bucket's allowed_mime_types in the schema migration.
 export const UPLOAD_EXTS = [".pdf", ".doc", ".docx", ".ppt", ".pptx", ".txt", ".md", ".png", ".jpg", ".jpeg", ".gif", ".webp"]
 export const isAllowedFile = (name: string) => UPLOAD_EXTS.some((ext) => name.toLowerCase().endsWith(ext))
+
+/** Whether a course matches what the user typed: code, name, term, instructor or creator, ignoring case and spaces. */
+export function matchesCourse(c: Course, query: string) {
+  const norm = (s: string) => s.toLowerCase().replace(/\s+/g, "")
+  return norm([c.code, c.name, c.term, c.instructor, c.creator].filter(Boolean).join("|")).includes(norm(query))
+}

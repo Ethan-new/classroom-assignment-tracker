@@ -1,6 +1,6 @@
 // Run: node lib/tracker.test.ts
 import assert from "node:assert/strict"
-import { courseColor, groupByWeek, etDate, etTime24, etToISO, isAllowedFile, isSafeUrl, monthGrid, shortTime } from "./tracker.ts"
+import { courseColor, groupByWeek, etDate, etTime24, etToISO, isAllowedFile, isSafeUrl, matchesCourse, monthGrid, shortTime } from "./tracker.ts"
 
 // EST (UTC-5) in winter, EDT (UTC-4) in summer
 assert.equal(etToISO("2026-01-15", "09:00"), "2026-01-15T14:00:00.000Z")
@@ -49,3 +49,11 @@ assert.ok(!isAllowedFile("evil.html"))
 assert.ok(!isAllowedFile("logo.svg"))
 assert.ok(!isAllowedFile("x.pdf.html"))
 console.log("isAllowedFile ok")
+
+// course filter: code without the space, name, instructor; empty query matches all
+const engl = { id: "1", name: "Intro to Writing", code: "ENGL 201", instructor: "Dr. Lee", ownerId: "u" }
+assert.ok(matchesCourse(engl, "engl201"))
+assert.ok(matchesCourse(engl, "writing"))
+assert.ok(matchesCourse(engl, "lee"))
+assert.ok(matchesCourse(engl, ""))
+assert.ok(!matchesCourse(engl, "math"))
