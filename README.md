@@ -22,11 +22,14 @@ Test accounts (local only), all with password `password123`:
 
 ## Release
 
-Builds read the production Supabase URL and key and the Turnstile site key from `.env.local`.
+1. `npm test` (nothing runs the tests for you on push)
+2. Push to `master`. Cloudflare builds the site, then runs `npm run deploy:ci`: new migrations go to the live database, then the site deploys. If a migration fails, the site isn't deployed.
 
-1. `npm test`
-2. `supabase db push --remote` applies new migrations to the live database (without `--remote` it targets the local one).
-3. `npm run deploy`
+The old site keeps running for a short time after a migration applies, so adding things is safe. To remove or rename a column, push the code that stops using it first, then the migration. Rolling back the site in Cloudflare doesn't undo a migration.
+
+The build settings (Cloudflare dashboard > the Worker > Settings > Build) hold the variables from `.env.example` and the secret `SUPABASE_ACCESS_TOKEN`, a Supabase access token limited to this project. Deploys fail once it expires; replace it there.
+
+To release by hand, with the production values in `.env.local`: `supabase db push --remote` (without `--remote` it targets the local database), then `npm run deploy`.
 
 Don't run `supabase config push`: `config.toml` holds localhost URLs and a CAPTCHA test secret that lets everyone through, and would overwrite the live auth settings.
 

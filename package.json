@@ -26,6 +26,7 @@
 		"@vitejs/plugin-react": "^6.3.1",
 		"@vitejs/plugin-rsc": "^0.5.41",
 		"cf": "^1.1.0",
+		"supabase": "3.2.0",
 		"tailwindcss": "^4.3.5",
 		"typescript": "^7.0.2",
 		"vite": "8.3.8"
@@ -38,6 +39,7 @@
 		"deploy": "vinext-cloudflare deploy",
 		"preview": "npm run build && npm run start --",
 		"cf-typegen": "cf workers types",
-		"test": "node lib/tracker.test.ts && node --env-file=.env.development.local lib/db.test.ts && supabase test db"
+		"test": "node lib/tracker.test.ts && node --env-file=.env.development.local lib/db.test.ts && supabase test db",
+		"deploy:ci": "supabase db push --remote=xkzkbebiydcljvlbmrfi --yes && cf deploy --prebuilt"
 	}
 }
