@@ -2,7 +2,7 @@
 -- The write rules live only in RLS, so this is the test that fails if a migration loosens them.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(39);
+select plan(47);
 -- Start empty: seed data would clash with the ids and exact counts below. Cascades to all app rows; rolled back at the end.
 delete from auth.users;
 
@@ -31,6 +31,7 @@ set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","r
 select lives_ok($$ insert into public.courses (id, name, code) values ('aaaaaaaa-0000-0000-0000-000000000000', 'Writing', 'ENGL 201') $$,
   'creator creates a course');
 select is((select count(*)::int from public.enrollments), 1, 'creator is enrolled in their new course');
+with u as (update public.courses set name = 'Writing II', term = 'Fall 2026' returning 1) select is(count(*)::int, 1, 'creator edits their course') from u;
 select lives_ok($$ insert into public.assignments (id, course_id, title, due) values ('bbbbbbbb-0000-0000-0000-000000000000', 'aaaaaaaa-0000-0000-0000-000000000000', 'Essay', now()) $$,
   'creator adds an assignment');
 select throws_ok($$ insert into public.assignments (course_id, title, due) values ('aaaaaaaa-0000-0000-0000-000000000000', ' ', now()) $$, '23514', null,
@@ -41,12 +42,18 @@ select lives_ok($$ insert into storage.objects (bucket_id, name) values ('resour
   'creator uploads a file');
 select lives_ok($$ insert into public.resources (course_id, kind, title, url, storage_path) values ('aaaaaaaa-0000-0000-0000-000000000000', 'syllabus', 'Syllabus', 'https://x.test/r.pdf', '11111111-1111-1111-1111-111111111111/r.pdf') $$,
   'creator adds the file as a resource');
+select lives_ok($$ insert into storage.objects (bucket_id, name) values ('resources', '11111111-1111-1111-1111-111111111111/a.pdf'), ('resources', '11111111-1111-1111-1111-111111111111/unattached.pdf') $$,
+  'creator uploads an assignment PDF, and one that nothing refers to');
+with u as (update public.assignments set file_name = 'a.pdf', storage_path = '11111111-1111-1111-1111-111111111111/a.pdf' returning 1) select is(count(*)::int, 1, 'creator attaches the PDF to their assignment') from u;
 
 -- Another approved creator: being a creator must not reach someone else's course
 set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","role":"authenticated"}';
 select throws_ok($$ insert into public.assignments (course_id, title, due) values ('aaaaaaaa-0000-0000-0000-000000000000', 'Fake', now()) $$, '42501', null,
   'other creator cannot add to someone else''s course');
+select throws_ok($$ insert into public.notes (course_id, date, text) values ('aaaaaaaa-0000-0000-0000-000000000000', current_date, 'Fake') $$, '42501', null,
+  'other creator cannot add a note to someone else''s course');
 with u as (update public.assignments set title = 'hacked' returning 1) select is(count(*)::int, 0, 'other creator update changes nothing') from u;
+with u as (update public.courses set name = 'hacked' returning 1) select is(count(*)::int, 0, 'other creator cannot edit someone else''s course') from u;
 with d as (delete from public.courses returning 1) select is(count(*)::int, 0, 'other creator delete changes nothing') from d;
 select throws_ok($$ insert into storage.objects (bucket_id, name) values ('resources', '11111111-1111-1111-1111-111111111111/x.pdf') $$, '42501', null,
   'other creator cannot upload into someone else''s folder');
@@ -59,6 +66,7 @@ select throws_ok($$ insert into public.courses (name, code) values ('Fake', 'FAK
 select throws_ok($$ insert into public.assignments (course_id, title, due) values ('aaaaaaaa-0000-0000-0000-000000000000', 'Fake', now()) $$, '42501', null,
   'non-creator cannot add to someone else''s course');
 with u as (update public.assignments set title = 'hacked' returning 1) select is(count(*)::int, 0, 'non-creator update changes nothing') from u;
+with u as (update public.courses set name = 'hacked' returning 1) select is(count(*)::int, 0, 'non-creator cannot edit a course') from u;
 with d as (delete from public.courses returning 1) select is(count(*)::int, 0, 'non-creator delete changes nothing') from d;
 select throws_ok($$ insert into public.creators (user_id) values (auth.uid()) $$, '42501', null,
   'nobody can make themselves a creator');
@@ -68,7 +76,7 @@ select lives_ok($$ insert into public.progress (assignment_id) values ('bbbbbbbb
   'student marks an assignment done');
 select is((select count(*)::int from public.enrollments), 0, 'users cannot see other users'' enrollments');
 select is((select count(*)::int from public.courses), 1, 'student sees their institution''s course');
-select is((select count(*)::int from storage.objects), 1, 'student can read their institution''s files');
+select is((select count(*)::int from storage.objects), 2, 'student can read their institution''s resource and assignment files, but not the unattached one');
 
 -- Another institution
 set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","role":"authenticated"}';
@@ -82,6 +90,8 @@ select lives_ok($$ insert into public.courses (id, name, code) values ('cccccccc
   'other-institution creator creates their own course');
 select lives_ok($$ insert into public.resources (course_id, kind, title, url, storage_path) values ('cccccccc-0000-0000-0000-000000000000', 'syllabus', 'Stolen', 'https://x.test/r.pdf', '11111111-1111-1111-1111-111111111111/r.pdf') $$,
   'a resource row can name someone else''s file path');
+select lives_ok($$ insert into public.assignments (course_id, title, due, storage_path) values ('cccccccc-0000-0000-0000-000000000000', 'Stolen', now(), '11111111-1111-1111-1111-111111111111/a.pdf') $$,
+  'so can an assignment');
 select is((select count(*)::int from storage.objects), 0, 'but that does not make the other creator''s file readable');
 select throws_ok($$ insert into public.courses (name, code, institution) values ('Fake', 'FAKE 2', 'yorku') $$, '42501', null,
   'creator cannot create a course at another institution');
@@ -105,6 +115,7 @@ set local role authenticated;
 set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","role":"authenticated"}';
 select throws_ok($$ insert into public.assignments (course_id, title, due) values ('aaaaaaaa-0000-0000-0000-000000000000', 'Late', now()) $$, '42501', null,
   'removed creator cannot add to their own course');
+with u as (update public.courses set name = 'Late' returning 1) select is(count(*)::int, 0, 'removed creator cannot edit their own course') from u;
 
 select * from finish();
 rollback;

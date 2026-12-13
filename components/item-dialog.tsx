@@ -1,48 +1,117 @@
 "use client"
 
 import { useState } from "react"
+import { ChevronDown, FileText } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { cn } from "@/lib/utils"
-import { type Assignment, type Course, type Note, etDate, etTime24, etToISO } from "@/lib/tracker"
+import { type Assignment, type Course, type Note, etDate, etTime, etTime24, etToISO, formatDay, splitLinks } from "@/lib/tracker"
 
 export type DialogTarget =
-  | { kind: "new"; date: string }
+  | { kind: "new"; date: string; courseId?: string } // courseId: preselected in the form
   | { kind: "assignment"; item: Assignment }
   | { kind: "note"; item: Note }
 
 type Props = {
-  target: DialogTarget | null
+  open: boolean
+  target: DialogTarget | null // stays set after closing, so the content is there while the dialog fades out
   courses: Course[]
   readOnly: boolean // the item's course belongs to someone else: view it and track progress, but don't change it
   done: Set<string>
   // These resolve to an error message, "" on success; the dialog stays open on error so nothing typed is lost.
   onToggleDone: (id: string) => Promise<string>
   onClose: () => void
-  onSaveAssignment: (a: Assignment) => Promise<string>
-  onSaveNote: (n: Note) => Promise<string>
-  onDelete: (kind: "assignment" | "note", id: string) => Promise<string>
+  onSaveAssignment: (a: Assignment, file?: File, old?: Assignment) => Promise<string> // old: before this edit; undefined = new
+  onSaveNote: (n: Note, isNew: boolean) => Promise<string>
+  onDelete: (kind: "assignment" | "note", item: Assignment | Note) => Promise<string>
 }
+// Lives in ItemDialog so it can refuse to close while a save (maybe an upload) runs: closing would hide its error.
+type Busy = { busy: boolean; setBusy: (busy: boolean) => void }
 
-export function ItemDialog({ target, ...props }: Props) {
+export function ItemDialog({ open, target, ...props }: Props) {
+  const [busy, setBusy] = useState(false)
   return (
-    <Dialog open={target !== null} onOpenChange={(open) => !open && props.onClose()}>
-      <DialogContent>{target && <ItemForm key={JSON.stringify(target)} target={target} {...props} />}</DialogContent>
+    <Dialog open={open} onOpenChange={(o) => !o && !busy && props.onClose()}>
+      {/* Not autoFocus: it runs before the dialog notes where focus was, so closing couldn't return it there. */}
+      <DialogContent initialFocus={() => document.getElementById("title") ?? document.getElementById("text")}>
+        {target &&
+          (props.readOnly && target.kind !== "new" ? (
+            <ItemDetails key={target.item.id} target={target} busy={busy} setBusy={setBusy} {...props} />
+          ) : (
+            <ItemForm key={JSON.stringify(target)} target={target} busy={busy} setBusy={setBusy} {...props} />
+          ))}
+      </DialogContent>
     </Dialog>
   )
 }
 
-function ItemForm({ target, courses, readOnly, done, onToggleDone, onClose, onSaveAssignment, onSaveNote, onDelete }: Props & { target: DialogTarget }) {
+/** What students see: the item as text, with their own done mark. */
+function ItemDetails({ target, courses, done, busy, setBusy, onToggleDone }: Omit<Props, "open"> & Busy & { target: Exclude<DialogTarget, { kind: "new" }> }) {
+  const [error, setError] = useState("")
+  const a = target.kind === "assignment" ? target.item : undefined
+  const course = courses.find((c) => c.id === target.item.courseId)
+  const text = target.kind === "assignment" ? target.item.description : target.item.text
+
+  async function toggle(id: string) {
+    setBusy(true)
+    setError(await onToggleDone(id))
+    setBusy(false)
+  }
+
+  return (
+    <>
+      <DialogHeader className="pr-8">
+        <DialogTitle className="leading-snug">{a ? a.title : "Note"}</DialogTitle>
+        {course && (
+          <p className="text-muted-foreground">
+            {course.code} · {course.name}
+          </p>
+        )}
+      </DialogHeader>
+      <p className="font-medium">
+        {target.kind === "assignment" ? `Due ${formatDay(etDate(target.item.due))}, ${etTime(target.item.due)} ET` : formatDay(target.item.date)}
+      </p>
+      {text && (
+        <p className="break-words whitespace-pre-wrap">
+          {splitLinks(text).map((part, i) =>
+            i % 2 ? (
+              <a key={i} href={part} target="_blank" rel="noreferrer" className="underline underline-offset-4">
+                {part}
+              </a>
+            ) : (
+              part
+            ),
+          )}
+        </p>
+      )}
+      {a?.storagePath && <FileLink a={a} />}
+      {error && (
+        <p role="alert" className="text-sm text-destructive">
+          {error}
+        </p>
+      )}
+      {a && (
+        <DialogFooter>
+          <Button type="button" disabled={busy} variant={done.has(a.id) ? "outline" : "default"} onClick={() => toggle(a.id)}>
+            {done.has(a.id) ? "Mark not done" : "Mark done"}
+          </Button>
+        </DialogFooter>
+      )}
+    </>
+  )
+}
+
+function ItemForm({ target, courses, done, busy, setBusy, onToggleDone, onClose, onSaveAssignment, onSaveNote, onDelete }: Omit<Props, "open"> & Busy & { target: DialogTarget }) {
   const [type, setType] = useState<"assignment" | "note">(target.kind === "note" ? "note" : "assignment")
   const a = target.kind === "assignment" ? target.item : undefined
   const n = target.kind === "note" ? target.item : undefined
   const date = target.kind === "new" ? target.date : a ? etDate(a.due) : n!.date
   const editing = target.kind !== "new"
   const [error, setError] = useState("")
-  const [busy, setBusy] = useState(false)
+  const [keepFile, setKeepFile] = useState(Boolean(a?.storagePath)) // false once its PDF is removed; applied on Save
 
   async function act(op: () => Promise<string>, close: boolean) {
     setBusy(true)
@@ -60,19 +129,33 @@ function ItemForm({ target, courses, readOnly, done, onToggleDone, onClose, onSa
     const courseId = get("course")
     // `required` accepts spaces only
     if (!get(type === "assignment" ? "title" : "text")) return setError(type === "assignment" ? "Enter a title." : "Enter a note.")
+    const picked = f.get("file") as File | null
+    const file = picked?.size ? picked : undefined
+    if (file && !/\.pdf$/i.test(file.name)) return setError("Only PDF files can be attached.")
     act(
       () =>
         type === "assignment"
-          ? onSaveAssignment({ id, title: get("title"), courseId, due: etToISO(get("date"), get("time")), description: get("description") || undefined })
-          : onSaveNote({ id, courseId, date: get("date"), text: get("text") }),
+          ? onSaveAssignment(
+              {
+                id,
+                title: get("title"),
+                courseId,
+                due: etToISO(get("date"), get("time")),
+                description: get("description") || undefined,
+                ...(keepFile && { fileName: a?.fileName, storagePath: a?.storagePath, fileUrl: a?.fileUrl }),
+              },
+              file,
+              a,
+            )
+          : onSaveNote({ id, courseId, date: get("date"), text: get("text") }, !editing),
       true,
     )
   }
 
   return (
-    <form onSubmit={submit} className="grid gap-4">
+    <form onSubmit={submit} className="grid grid-cols-1 gap-4">
       <DialogHeader>
-        <DialogTitle>{readOnly ? (a ? "Assignment" : "Note") : editing ? `Edit ${type}` : "Add to calendar"}</DialogTitle>
+        <DialogTitle>{editing ? `Edit ${type}` : "Add to calendar"}</DialogTitle>
       </DialogHeader>
 
       {!editing && (
@@ -92,32 +175,35 @@ function ItemForm({ target, courses, readOnly, done, onToggleDone, onClose, onSa
         </div>
       )}
 
-      <fieldset disabled={readOnly || busy} className="contents">
+      <fieldset disabled={busy} className="contents">
       <Field label="Course" id="course">
         {/* native select styled like Input; no Select in components/ui yet */}
-        <select
-          id="course"
-          name="course"
-          required
-          defaultValue={(a ?? n)?.courseId ?? ""}
-          className="h-8 rounded-lg border border-input bg-transparent px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
-        >
-          <option value="" disabled>
-            {courses.length ? "Choose a course" : "Add a course in the Courses tab first"}
-          </option>
-          {courses.map((c) => (
-            <option key={c.id} value={c.id}>
-              {c.code} · {c.name}
+        <div className="relative">
+          <select
+            id="course"
+            name="course"
+            required
+            defaultValue={(target.kind === "new" ? target.courseId : target.item.courseId) ?? ""}
+            className="h-8 w-full min-w-0 appearance-none truncate rounded-lg border border-input bg-transparent pr-8 pl-2.5 text-base md:text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+          >
+            <option value="" disabled>
+              Choose a course
             </option>
-          ))}
-        </select>
+            {courses.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.code} · {c.name}
+              </option>
+            ))}
+          </select>
+          <ChevronDown className="pointer-events-none absolute top-2 right-2 size-4 text-muted-foreground" aria-hidden />
+        </div>
       </Field>
       {type === "assignment" ? (
         <>
           <Field label="Title" id="title">
-            <Input id="title" name="title" required defaultValue={a?.title} autoFocus />
+            <Input id="title" name="title" required defaultValue={a?.title} />
           </Field>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 min-[375px]:grid-cols-2">
             <Field label="Due date" id="date">
               <Input id="date" name="date" type="date" required defaultValue={date} />
             </Field>
@@ -128,6 +214,18 @@ function ItemForm({ target, courses, readOnly, done, onToggleDone, onClose, onSa
           <Field label="Description" id="description">
             <Textarea id="description" name="description" defaultValue={a?.description} rows={3} />
           </Field>
+          {a && keepFile ? (
+            <div className="flex items-center gap-2">
+              <FileLink a={a} />
+              <Button type="button" size="sm" variant="ghost" className="ml-auto text-muted-foreground" aria-label="Remove PDF" onClick={() => setKeepFile(false)}>
+                Remove
+              </Button>
+            </div>
+          ) : (
+            <Field label="PDF (optional)" id="file">
+              <Input id="file" name="file" type="file" accept=".pdf" />
+            </Field>
+          )}
         </>
       ) : (
         <>
@@ -135,7 +233,7 @@ function ItemForm({ target, courses, readOnly, done, onToggleDone, onClose, onSa
             <Input id="date" name="date" type="date" required defaultValue={date} />
           </Field>
           <Field label="Note" id="text">
-            <Textarea id="text" name="text" required defaultValue={n?.text} rows={3} placeholder="No class, review session, exam…" autoFocus />
+            <Textarea id="text" name="text" required defaultValue={n?.text} rows={3} placeholder="No class, review session, exam…" />
           </Field>
         </>
       )}
@@ -147,16 +245,17 @@ function ItemForm({ target, courses, readOnly, done, onToggleDone, onClose, onSa
         </p>
       )}
 
-      <DialogFooter className="sm:justify-between">
+      <DialogFooter className="flex-row flex-wrap justify-between sm:justify-between">
         <div className="flex gap-2">
-          {editing && !readOnly && (
+          {editing && (
             <Button
               type="button"
-              variant="destructive"
+              variant="ghost"
+              className="-ml-2.5 text-destructive hover:text-destructive"
               disabled={busy}
               onClick={() =>
                 confirm(a ? `Delete "${a.title}" for everyone? Students' done marks for it are removed too.` : "Delete this note for everyone?") &&
-                act(() => onDelete(a ? "assignment" : "note", (a ?? n)!.id), true)
+                act(() => onDelete(a ? "assignment" : "note", (a ?? n)!), true)
               }
             >
               Delete
@@ -164,29 +263,31 @@ function ItemForm({ target, courses, readOnly, done, onToggleDone, onClose, onSa
           )}
           {/* everyone tracks their own progress, course owners included */}
           {a && (
-            <Button type="button" disabled={busy} variant={done.has(a.id) ? "outline" : "default"} onClick={() => act(() => onToggleDone(a.id), false)}>
+            <Button type="button" disabled={busy} variant="ghost" onClick={() => act(() => onToggleDone(a.id), false)}>
               {done.has(a.id) ? "Mark not done" : "Mark done"}
             </Button>
           )}
         </div>
-        <div className="flex gap-2">
-          <Button type="button" variant="outline" onClick={onClose}>
-            {readOnly ? "Close" : "Cancel"}
-          </Button>
-          {!readOnly && (
-            <Button type="submit" disabled={busy}>
-              Save
-            </Button>
-          )}
-        </div>
+        <Button type="submit" disabled={busy}>
+          Save
+        </Button>
       </DialogFooter>
     </form>
   )
 }
 
-function Field({ label, id, children }: { label: string; id: string; children: React.ReactNode }) {
+function FileLink({ a }: { a: Assignment }) {
   return (
-    <div className="grid gap-1.5">
+    <a href={a.fileUrl} target="_blank" rel="noreferrer" className="flex min-w-0 items-center gap-2 text-sm font-medium hover:underline">
+      <FileText className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+      <span className="truncate">{a.fileName}</span>
+    </a>
+  )
+}
+
+export function Field({ label, id, children }: { label: string; id: string; children: React.ReactNode }) {
+  return (
+    <div className="grid grid-cols-1 gap-1.5">
       <Label htmlFor={id}>{label}</Label>
       {children}
     </div>

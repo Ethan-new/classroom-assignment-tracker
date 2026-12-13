@@ -26,6 +26,10 @@ export type Assignment = {
   courseId: string
   due: string // ISO instant
   description?: string
+  // An optional PDF: its name, its path in the storage bucket, and a short-lived signed URL (see lib/db.ts).
+  fileName?: string
+  storagePath?: string
+  fileUrl?: string
 }
 
 export type Note = {
@@ -45,8 +49,8 @@ const offsetFmt = new Intl.DateTimeFormat("en-US", { timeZone: TZ, timeZoneName:
 
 /** ET calendar day ("YYYY-MM-DD") of an instant. */
 export const etDate = (iso: string | Date) => dateFmt.format(new Date(iso))
-/** ET time label, e.g. "11:59 PM". */
-export const etTime = (iso: string) => timeFmt.format(new Date(iso))
+/** ET time label, e.g. "11:59 PM". Some browsers put a narrow no-break space before PM; the server's HTML must match. */
+export const etTime = (iso: string) => timeFmt.format(new Date(iso)).replace("\u202f", " ")
 /** ET time as "HH:MM" for <input type="time">. */
 export const etTime24 = (iso: string) => time24Fmt.format(new Date(iso))
 export const todayET = () => etDate(new Date())
@@ -94,22 +98,26 @@ export function monthGrid(year: number, month: number) {
   return weeks
 }
 
-const PALETTE = [
-  "bg-sky-100 text-sky-900 border-sky-200",
-  "bg-emerald-100 text-emerald-900 border-emerald-200",
-  "bg-amber-100 text-amber-900 border-amber-200",
-  "bg-rose-100 text-rose-900 border-rose-200",
-  "bg-violet-100 text-violet-900 border-violet-200",
-  "bg-teal-100 text-teal-900 border-teal-200",
-  "bg-orange-100 text-orange-900 border-orange-200",
-  "bg-fuchsia-100 text-fuchsia-900 border-fuchsia-200",
-]
+const PALETTE = ["bg-sky-400", "bg-emerald-500", "bg-yellow-400", "bg-rose-400", "bg-violet-500", "bg-slate-500", "bg-orange-500", "bg-fuchsia-400"]
 
-export function courseColor(course: string) {
-  let h = 0
-  for (const c of course.trim().toLowerCase()) h = (h * 31 + c.charCodeAt(0)) >>> 0
-  return PALETTE[h % PALETTE.length]
+/** Each course's dot color class, by course id. A hash of the code picks the color, so it rarely moves when courses are added;
+ * a taken color passes to the next free one, so no two courses match until the palette runs out. */
+export function courseColors(courses: Pick<Course, "id" | "code">[]) {
+  const colors = new Map<string, string>()
+  const used = new Set<number>()
+  for (const { id, code } of courses) {
+    let i = 0
+    for (const ch of code) i = (i * 31 + ch.charCodeAt(0)) >>> 0
+    i %= PALETTE.length
+    while (used.size < PALETTE.length && used.has(i)) i = (i + 1) % PALETTE.length
+    used.add(i)
+    colors.set(id, PALETTE[i])
+  }
+  return colors
 }
+
+/** How a course is shown on its assignments and notes. */
+export type CourseLabel = { code: string; name: string; color: string }
 
 /** Format a "YYYY-MM-DD" day (no time zone shift), e.g. "Thu, Dec 10". */
 export const formatDay = (date: string, opts: Intl.DateTimeFormatOptions = { weekday: "short", month: "short", day: "numeric" }) =>
@@ -121,6 +129,9 @@ export const shortTime = (iso: string) =>
 
 /** Only http(s) links are allowed; blocks javascript: and other schemes in user-entered URLs. */
 export const isSafeUrl = (url: string) => /^https?:\/\/\S+$/i.test(url.trim())
+
+/** Splits text around its http(s) links: links are at the odd indexes. Punctuation ending a sentence stays out of the link. */
+export const splitLinks = (text: string) => text.split(/(https?:\/\/[^\s<>"]*[^\s<>"'.,;:!?)\]}])/i)
 
 /** Readings grouped by week, ascending; readings without a week come last (key null). */
 export function groupByWeek(readings: Resource[]) {

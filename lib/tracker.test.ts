@@ -1,6 +1,6 @@
 // Run: node lib/tracker.test.ts
 import assert from "node:assert/strict"
-import { courseColor, groupByWeek, etDate, etTime24, etToISO, isAllowedFile, isSafeUrl, matchesCourse, monthGrid, shortTime } from "./tracker.ts"
+import { courseColors, groupByWeek, etDate, etTime24, etToISO, isAllowedFile, isSafeUrl, matchesCourse, monthGrid, shortTime, splitLinks } from "./tracker.ts"
 
 // EST (UTC-5) in winter, EDT (UTC-4) in summer
 assert.equal(etToISO("2026-01-15", "09:00"), "2026-01-15T14:00:00.000Z")
@@ -28,7 +28,14 @@ assert.ok(monthGrid(2028, 1).flat().includes("2028-02-29"))
 // Feb 2026 starts Sunday and is exactly 4 weeks
 assert.equal(monthGrid(2026, 1).length, 4)
 
-assert.equal(courseColor("Calculus II"), courseColor(" calculus ii "))
+// 8 courses get 8 different colors, a 9th still gets one, and the first course keeps its color as others are added
+const nine = Array.from({ length: 9 }, (_, i) => ({ id: String(i), code: `MATH 10${i % 3}` }))
+assert.equal(new Set(courseColors(nine.slice(0, 8)).values()).size, 8)
+assert.ok(courseColors(nine).get("8"))
+assert.equal(courseColors(nine).get("0"), courseColors(nine.slice(0, 1)).get("0"))
+
+assert.deepEqual(splitLinks("Read https://x.y/a?b=1. Then (http://z.w/q)!"), ["Read ", "https://x.y/a?b=1", ". Then (", "http://z.w/q", ")!"])
+assert.deepEqual(splitLinks("no links, javascript:alert(1)"), ["no links, javascript:alert(1)"])
 
 console.log("tracker tests passed")
 assert.equal(shortTime(etToISO("2026-12-10", "23:59")), "11:59p")

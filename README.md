@@ -1,4 +1,4 @@
-# Cohort Assignments
+# I Hate eClass
 
 Shared assignment calendar for YorkU courses. vinext (Next.js-style) on Cloudflare Workers, with Supabase for auth, data and files.
 
@@ -8,9 +8,17 @@ Shared assignment calendar for YorkU courses. vinext (Next.js-style) on Cloudfla
 2. `supabase start`, then copy `.env.example` to `.env.development.local` and fill in the local URL and publishable key it prints.
 3. `npm run dev`
 
-`supabase db reset` wipes the local database and reloads `supabase/seed.sql`, which lists the test accounts. Local emails arrive at http://127.0.0.1:54324.
+`supabase db reset` wipes the local database and reloads `supabase/seed.sql`. Local emails arrive at http://127.0.0.1:54324.
 
-`npm test` runs the unit and database security tests.
+Test accounts (local only), all with password `password123`:
+
+| Email | Role |
+| --- | --- |
+| `prof.smith@yorku.ca` | Creator, owns 3 courses |
+| `prof.lee@yorku.ca` | Creator, owns 3 courses |
+| `student@yorku.ca` | Student, enrolled in 4 courses, some assignments done |
+
+`npm test` runs the unit, save and database security tests. It needs `supabase start` and the seeded accounts above.
 
 ## Release
 

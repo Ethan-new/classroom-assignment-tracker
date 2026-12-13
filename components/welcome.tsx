@@ -1,29 +1,65 @@
 "use client"
 
 import { useState } from "react"
-import { ArrowRight, BookOpen, CalendarDays, CircleCheck } from "lucide-react"
-import { Button } from "@/components/ui/button"
+import Link from "next/link"
+import { Button, buttonVariants } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { MonthCalendar } from "@/components/month-calendar"
+import { UpcomingList } from "@/components/upcoming-list"
 import { supabase } from "@/lib/db"
+import { type Assignment, courseColors, etToISO } from "@/lib/tracker"
 
 type Pending = { type: "recovery"; email: string } | { type: "signup"; email: string; password: string }
 
+const PASSWORD_HINT = "At least 6 characters."
+
+const Logo = () => <span className="font-semibold tracking-tight">I Hate eClass</span>
+
+function AuthPage({ title, subtitle, logo = <Logo />, children }: { title: string; subtitle?: string; logo?: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <main className="animate-in fade-in-0 min-h-screen duration-200 px-6 py-16">
+      <div className="mx-auto w-fit">{logo}</div>
+      <h1 className="mt-10 text-center text-2xl font-semibold tracking-tight">{title}</h1>
+      <p role="status" className="mt-2 text-center text-sm text-muted-foreground">
+        {subtitle}
+      </p>
+      <div className="mx-auto mt-8 max-w-xs">{children}</div>
+    </main>
+  )
+}
+
+const FormError = ({ children }: { children: string }) =>
+  children && (
+    <p role="alert" className="appear text-sm text-destructive">
+      {children}
+    </p>
+  )
+
 /** `onPasswordNotSaved`: the sign-up code was accepted but the user's password wasn't stored, so they must choose one again. */
-export function Welcome({ onPasswordNotSaved }: { onPasswordNotSaved: () => void }) {
-  const [msg, setMsg] = useState("")
+export function AccountForm({ signup, onPasswordNotSaved }: { signup: boolean; onPasswordNotSaved: () => void }) {
+  const [error, setError] = useState("")
+  const [notice, setNotice] = useState("")
   const [busy, setBusy] = useState(false)
   const [pending, setPending] = useState<Pending | null>(null) // set once a code was requested
 
-  async function sendCode(e: React.MouseEvent<HTMLButtonElement>) {
+  async function forgotPassword(e: React.MouseEvent<HTMLButtonElement>) {
     const input = e.currentTarget.form!.elements.namedItem("email") as HTMLInputElement
     if (!input.reportValidity()) return
     const email = input.value.trim()
     setBusy(true)
     const { error } = await supabase.auth.resetPasswordForEmail(email)
     setBusy(false)
-    setMsg(error?.message ?? "If that email has an account, we sent it a code.")
+    setError(error?.message ?? "")
     if (!error) setPending({ type: "recovery", email })
+  }
+
+  async function resendCode({ type, email }: Pending) {
+    setBusy(true)
+    const { error } = type === "signup" ? await supabase.auth.resend({ type, email }) : await supabase.auth.resetPasswordForEmail(email)
+    setBusy(false)
+    setError(error?.message ?? "")
+    setNotice(error ? "" : "We sent a new code. Use the latest one.")
   }
 
   // A code, not a link: school mail scanners open links, which would use up a one-time link or confirm a stranger's sign-up.
@@ -34,7 +70,8 @@ export function Welcome({ onPasswordNotSaved }: { onPasswordNotSaved: () => void
     setBusy(true)
     const { error } = await supabase.auth.verifyOtp({ email: pending.email, token, type: pending.type })
     setBusy(false)
-    if (error) return setMsg(error.message)
+    setNotice("")
+    if (error) return setError(error.message)
     // On success Tracker's auth listener takes over: NewPassword after a reset, the app after a sign-up.
     if (pending.type === "recovery") return
     // Supabase keeps the first password ever used to sign up with an unconfirmed email, which may be a stranger's. Replace it.
@@ -44,142 +81,181 @@ export function Welcome({ onPasswordNotSaved }: { onPasswordNotSaved: () => void
 
   async function auth(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault()
-    const submitter = (e.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null
     const f = new FormData(e.currentTarget)
     const creds = { email: String(f.get("email")).trim(), password: String(f.get("password")) }
+    if (signup && f.get("confirm") !== creds.password) return setError("Passwords don't match.")
     setBusy(true)
-    const { data, error } =
-      submitter?.value === "signup"
-        ? await supabase.auth.signUp(creds)
-        : await supabase.auth.signInWithPassword(creds)
+    const { data, error } = signup ? await supabase.auth.signUp(creds) : await supabase.auth.signInWithPassword(creds)
     setBusy(false)
     // The sign-up trigger rejects non-YorkU emails, but Supabase Auth only reports a generic database error.
-    if (error?.message === "Database error saving new user") setMsg("Sign up with your YorkU email (@yorku.ca or @my.yorku.ca).")
-    else if (error?.code === "email_not_confirmed") setMsg("Your email isn't confirmed yet. Press Create account to get a new code.")
-    else if (error) setMsg(error.message)
+    if (error?.message === "Database error saving new user") setError("Sign up with your YorkU email (@yorku.ca or @my.yorku.ca).")
+    else if (error?.code === "email_not_confirmed") setError("Your email isn't confirmed yet. Sign up again to get a new code.")
+    else if (error?.code === "invalid_credentials") setError("Wrong email or password.")
+    else if (error) setError(error.message)
     // A session means we're in; Tracker's auth listener takes over. No session after sign-up means confirm by code first.
     else if (!data.session) {
-      setMsg("We sent a code to your email. No email? You may already have an account: go back and sign in, or use Forgot password.")
+      setError("")
       setPending({ type: "signup", ...creds })
     }
   }
 
+  const logo = (
+    <Link href="/">
+      <Logo />
+    </Link>
+  )
+
+  if (pending) {
+    const confirming = pending.type === "signup"
+    return (
+      <AuthPage
+        logo={logo}
+        title={confirming ? "Confirm your email" : "Reset your password"}
+        subtitle={confirming ? `We sent a code to ${pending.email}.` : `If ${pending.email} has an account, we sent it a code.`}
+      >
+        {/* key: without it React reuses the email field, text included, as the code field */}
+        <form key="code" onSubmit={verifyCode} className="flex flex-col gap-3">
+          <div className="grid gap-1.5">
+            <Label htmlFor="code">Code from the email</Label>
+            <Input id="code" name="code" required inputMode="numeric" autoComplete="one-time-code" autoFocus />
+          </div>
+          <FormError>{error}</FormError>
+          <p role="status" className="text-sm text-muted-foreground">
+            {notice || (confirming && "No email? You may already have an account: go back and sign in, or use Forgot password there.")}
+          </p>
+          <div className="flex items-center gap-2">
+            <Button type="button" variant="link" className="mr-auto px-0" disabled={busy} onClick={() => resendCode(pending)}>
+              Send a new code
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                setPending(null)
+                setError("")
+                setNotice("")
+              }}
+            >
+              Back
+            </Button>
+            <Button type="submit" disabled={busy}>
+              Continue
+            </Button>
+          </div>
+        </form>
+      </AuthPage>
+    )
+  }
+
   return (
-    <div className="min-h-screen bg-background text-foreground">
-      <nav className="mx-auto flex max-w-5xl items-center justify-between px-6 py-5">
-        <span className="flex items-center gap-2 font-semibold tracking-tight">
-          <CalendarDays className="size-5" aria-hidden />
-          Cohort Assignments
-        </span>
-        <a href="#start" className="text-sm text-muted-foreground transition-colors hover:text-foreground">
+    <AuthPage
+      logo={logo}
+      title={signup ? "Create your account" : "Sign in"}
+      subtitle={signup ? "Use your @yorku.ca or @my.yorku.ca email." : undefined}
+    >
+      <form key="account" onSubmit={auth} className="flex flex-col gap-3">
+        <div className="grid gap-1.5">
+          <Label htmlFor="email">Email</Label>
+          <Input id="email" name="email" type="email" required autoComplete="email" />
+        </div>
+        <div className="grid gap-1.5">
+          <Label htmlFor="password">Password</Label>
+          <Input id="password" name="password" type="password" required minLength={6} autoComplete={signup ? "new-password" : "current-password"} aria-describedby={signup ? "password-hint" : undefined} />
+          {signup && (
+            <p id="password-hint" className="text-xs text-muted-foreground">
+              {PASSWORD_HINT}
+            </p>
+          )}
+        </div>
+        {signup && (
+          <div className="grid gap-1.5">
+            <Label htmlFor="confirm">Confirm password</Label>
+            <Input id="confirm" name="confirm" type="password" required autoComplete="new-password" />
+          </div>
+        )}
+        <FormError>{error}</FormError>
+        <Button type="submit" disabled={busy}>
+          {signup ? "Sign up" : "Sign in"}
+        </Button>
+        <div className="flex items-center justify-between text-sm text-muted-foreground">
+          <p>
+            {signup ? "Already have an account? " : "No account? "}
+            <Link href={signup ? "/login" : "/signup"} className="text-foreground underline underline-offset-4">
+              {signup ? "Sign in" : "Sign up"}
+            </Link>
+          </p>
+          {!signup && (
+            <Button type="button" variant="link" className="px-0 font-normal text-muted-foreground" disabled={busy} onClick={forgotPassword}>
+              Forgot password?
+            </Button>
+          )}
+        </div>
+      </form>
+    </AuthPage>
+  )
+}
+
+// The landing page's preview: the app's own views with made-up, fixed data, so it can't drift from the real thing.
+const SAMPLE_COURSES = [
+  { id: "bio", code: "BIOL 1000", name: "Biology I" },
+  { id: "psy", code: "PSYC 1010", name: "Introduction to Psychology" },
+  { id: "eco", code: "ECON 1000", name: "Microeconomics" },
+]
+const SAMPLE_COLORS = courseColors(SAMPLE_COURSES)
+const sample = (id: string, courseId: string, title: string, date: string, time = "23:59"): Assignment => ({ id, courseId, title, due: etToISO(date, time) })
+const noop = () => {}
+const SAMPLE = {
+  today: "2026-10-14",
+  now: etToISO("2026-10-14", "09:00"),
+  assignments: [
+    sample("1", "bio", "Lab report 2", "2026-10-06"),
+    sample("2", "psy", "Reading response", "2026-10-08"),
+    sample("3", "eco", "Problem set 3", "2026-10-15"),
+    sample("4", "psy", "Research proposal", "2026-10-16", "17:00"),
+    sample("5", "bio", "Quiz 4", "2026-10-16", "10:00"),
+    sample("6", "eco", "Midterm", "2026-10-20", "14:30"),
+  ],
+  notes: [{ id: "n", courseId: "bio", date: "2026-10-19", text: "Review session" }],
+  done: new Set(["1", "2"]),
+  courseOf: (id: string) => ({ ...SAMPLE_COURSES.find((c) => c.id === id)!, color: SAMPLE_COLORS.get(id)! }),
+  onEditAssignment: noop,
+  onEditNote: noop,
+}
+
+export function Welcome() {
+  return (
+    <div className="animate-in fade-in-0 min-h-screen duration-200 bg-background text-foreground in-data-session:hidden">
+      <nav className="mx-auto flex max-w-5xl items-center gap-2 px-6 py-5">
+        <div className="mr-auto">
+          <Logo />
+        </div>
+        <Link href="/login" className={buttonVariants({ variant: "ghost" })}>
           Sign in
-        </a>
+        </Link>
       </nav>
 
       <main>
-        <section className="mx-auto max-w-3xl px-6 pt-20 pb-16 text-center md:pt-28">
-          <p className="mb-5 inline-block rounded-full border px-3 py-1 text-xs text-muted-foreground">
-            Built for our cohort
-          </p>
+        <section className="mx-auto max-w-3xl px-6 pt-16 pb-12 text-center md:pt-20">
           <h1 className="text-4xl font-semibold tracking-tight text-balance md:text-6xl">
             Every assignment. One calendar.
           </h1>
-          <p className="mx-auto mt-5 max-w-xl text-lg text-muted-foreground text-balance">
-            Deadlines, notes and readings from all your courses, in one place. Know what&apos;s due before it&apos;s due.
-          </p>
-          <a
-            href="#start"
-            className="mt-8 inline-flex h-10 items-center gap-2 rounded-lg bg-primary px-5 text-sm font-medium text-primary-foreground transition-opacity hover:opacity-90"
-          >
-            Get started <ArrowRight className="size-4" aria-hidden />
-          </a>
+          <p className="mt-5 text-lg text-muted-foreground text-balance">Deadlines, notes and readings from all your York courses.</p>
+          <Link href="/signup" className={buttonVariants({ size: "lg", className: "mt-8 px-5" })}>
+            Get started
+          </Link>
+          <p className="mt-3 text-sm text-muted-foreground">Needs a @yorku.ca or @my.yorku.ca email.</p>
         </section>
 
-        <section className="mx-auto max-w-5xl px-6">
-          <div className="grid gap-px overflow-hidden rounded-xl border bg-border sm:grid-cols-3">
-          {([
-            [CalendarDays, "One calendar", "Every course's due dates on a single month view."],
-            [BookOpen, "Notes & readings", "Resources sit right next to the work they belong to."],
-            [CircleCheck, "Track progress", "Check off what's done and see what's left."],
-          ] as const).map(([Icon, title, body]) => (
-            <div key={title} className="bg-background p-6">
-              <Icon className="size-5 text-muted-foreground" aria-hidden />
-              <h2 className="mt-4 font-medium">{title}</h2>
-              <p className="mt-1 text-sm text-muted-foreground">{body}</p>
-            </div>
-          ))}
+        {/* decorative: the text around it says the same */}
+        <div inert className="mx-auto max-h-112 max-w-5xl overflow-hidden mask-b-from-70% px-6 pb-px">
+          <div className="hidden sm:block">
+            <MonthCalendar year={2026} month={9} {...SAMPLE} />
           </div>
-        </section>
-
-        <section id="start" className="mx-auto max-w-3xl scroll-mt-8 px-6 py-24">
-          <h2 className="text-center text-2xl font-semibold tracking-tight">Get started</h2>
-          <p className="mt-2 text-center text-sm text-muted-foreground">For York University students. Sign in with your YorkU email.</p>
-          <div className="mx-auto mt-10 grid max-w-md gap-4">
-            {pending ? (
-              <form onSubmit={verifyCode} className="flex flex-col gap-3 rounded-xl border bg-card p-4">
-                <h2 className="font-semibold">{pending.type === "signup" ? "Confirm your email" : "Reset password"}</h2>
-                <p role="status" className="text-sm text-muted-foreground">
-                  {msg}
-                </p>
-                <div className="grid gap-1.5">
-                  <Label htmlFor="code">Code from the email</Label>
-                  <Input id="code" name="code" required inputMode="numeric" autoComplete="one-time-code" autoFocus />
-                </div>
-                <div className="flex gap-2">
-                  <Button type="submit" disabled={busy}>
-                    Continue
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={() => {
-                      setPending(null)
-                      setMsg("")
-                    }}
-                  >
-                    Back
-                  </Button>
-                </div>
-              </form>
-            ) : (
-              <form onSubmit={auth} className="flex flex-col gap-3 rounded-xl border bg-card p-4">
-                <h2 className="font-semibold">Account</h2>
-                <p className="text-sm text-muted-foreground">Use your @yorku.ca or @my.yorku.ca email. Creating courses needs approval from the site owner.</p>
-                <div className="grid gap-1.5">
-                  <Label htmlFor="email">Email</Label>
-                  <Input id="email" name="email" type="email" required autoComplete="email" />
-                </div>
-                <div className="grid gap-1.5">
-                  <Label htmlFor="password">Password</Label>
-                  <Input id="password" name="password" type="password" required minLength={6} autoComplete="current-password" />
-                </div>
-                {msg && (
-                  <p role="alert" className="text-sm text-muted-foreground">
-                    {msg}
-                  </p>
-                )}
-                <div className="mt-auto flex gap-2">
-                  <Button type="submit" value="signin" disabled={busy}>
-                    Sign in
-                  </Button>
-                  <Button type="submit" value="signup" variant="outline" disabled={busy}>
-                    Create account
-                  </Button>
-                  <Button type="button" variant="link" className="ml-auto" disabled={busy} onClick={sendCode}>
-                    Forgot password?
-                  </Button>
-                </div>
-              </form>
-            )}
+          <div className="sm:hidden">
+            <UpcomingList {...SAMPLE} onToggleDone={noop} />
           </div>
-        </section>
-      </main>
-
-      <footer className="border-t">
-        <div className="mx-auto max-w-5xl px-6 py-6 text-xs text-muted-foreground">
-          © {new Date().getFullYear()} Cohort Assignments
         </div>
-      </footer>
+      </main>
     </div>
   )
 }
@@ -198,23 +274,22 @@ export function NewPassword() {
     setError(error?.message ?? "")
   }
 
+  // The logo isn't a link here: leaving would skip choosing the password.
   return (
-    <main className="mx-auto max-w-md px-6 py-24">
-      <form onSubmit={submit} className="flex flex-col gap-3 rounded-xl border bg-card p-4">
-        <h1 className="font-semibold">Choose a new password</h1>
+    <AuthPage title="Choose a new password" subtitle="You'll use it the next time you sign in.">
+      <form onSubmit={submit} className="flex flex-col gap-3">
         <div className="grid gap-1.5">
           <Label htmlFor="new-password">New password</Label>
-          <Input id="new-password" name="password" type="password" required minLength={6} autoComplete="new-password" autoFocus />
-        </div>
-        {error && (
-          <p role="alert" className="text-sm text-destructive">
-            {error}
+          <Input id="new-password" name="password" type="password" required minLength={6} autoComplete="new-password" aria-describedby="password-hint" autoFocus />
+          <p id="password-hint" className="text-xs text-muted-foreground">
+            {PASSWORD_HINT}
           </p>
-        )}
-        <Button type="submit" className="self-start" disabled={busy}>
+        </div>
+        <FormError>{error}</FormError>
+        <Button type="submit" disabled={busy}>
           Save password
         </Button>
       </form>
-    </main>
+    </AuthPage>
   )
 }

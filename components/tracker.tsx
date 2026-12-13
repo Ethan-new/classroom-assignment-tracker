@@ -1,21 +1,40 @@
 "use client"
 
 import { useEffect, useState } from "react"
-import { BookOpen, CalendarDays, ChevronLeft, ChevronRight, List, LogOut, Plus } from "lucide-react"
+import { usePathname } from "next/navigation"
+import { Menu } from "@base-ui/react/menu"
+import { ChevronLeft, ChevronRight, CircleUser } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { Dialog, DialogContent } from "@/components/ui/dialog"
+import { FilterMenu, menuItem, menuPopup, NO_FILTER } from "@/components/filter-menu"
 import { ItemDialog, type DialogTarget } from "@/components/item-dialog"
-import { CoursesView } from "@/components/courses-view"
+import { CourseForm, CourseSearch, CoursesView, NoCourses } from "@/components/courses-view"
 import { MonthCalendar } from "@/components/month-calendar"
 import { UpcomingList } from "@/components/upcoming-list"
-import { NewPassword, Welcome } from "@/components/welcome"
+import { AccountForm, NewPassword, Welcome } from "@/components/welcome"
 import * as db from "@/lib/db"
-import { type Assignment, type Note, formatDay, todayET } from "@/lib/tracker"
+import { type Assignment, type Note, courseColors, formatDay, todayET } from "@/lib/tracker"
+import { cn } from "@/lib/utils"
 
 type Me = { id: string; label: string }
 type Data = Awaited<ReturnType<typeof db.loadAll>>
 const EMPTY: Data = { courses: [], assignments: [], notes: [], resources: [], done: new Set(), isCreator: false }
 const STALE_MS = 30 * 60_000 // must stay under the signed file links' lifetime in lib/db.ts
 type Result = { error: { message: string; code?: string } | null }
+
+const VIEWS = [
+  ["calendar", "Calendar"],
+  ["upcoming", "Upcoming"],
+  ["courses", "Courses"],
+] as const
+type View = (typeof VIEWS)[number][0]
+
+/** The tab named in the URL hash, so a reload keeps it. Otherwise the calendar, or the list on phones, where it reads better. */
+function initialView(): View {
+  if (typeof window === "undefined") return "calendar"
+  const fromUrl = VIEWS.find(([v]) => `#${v}` === window.location.hash)?.[0]
+  return fromUrl ?? (window.matchMedia("(max-width: 639px)").matches ? "upcoming" : "calendar")
+}
 
 const dropCourse = (d: Data, id: string): Data => ({
   ...d,
@@ -30,15 +49,22 @@ const upsert = <T extends { id: string }>(list: T[], item: T) =>
 
 export function Tracker() {
   const today = todayET()
+  const thisMonth = { year: Number(today.slice(0, 4)), month: Number(today.slice(5, 7)) - 1 }
+  const pathname = usePathname()
   const [me, setMe] = useState<Me | null>() // undefined while the session is being read
   const [data, setData] = useState<Data>(EMPTY)
   const [recovering, setRecovering] = useState(false) // signed in with an emailed code, but still has to choose a password
   const [loadedAt, setLoadedAt] = useState(0) // 0 until this user's first load succeeds
   const [reloads, setReloads] = useState(0)
   const [error, setError] = useState("")
-  const [view, setView] = useState<"calendar" | "upcoming" | "courses">("calendar")
-  const [cursor, setCursor] = useState({ year: Number(today.slice(0, 4)), month: Number(today.slice(5, 7)) - 1 })
+  const [view, setView] = useState(initialView)
+  const [cursor, setCursor] = useState(thisMonth)
+  const [filter, setFilter] = useState(NO_FILTER) // shared by the calendar and upcoming views
   const [target, setTarget] = useState<DialogTarget | null>(null)
+  const [itemOpen, setItemOpen] = useState(false)
+  const [courseId, setCourseId] = useState<string>() // selected in the Courses tab
+  const [picking, setPicking] = useState(false) // the add-course dialog
+  const [creating, setCreating] = useState(false) // the create-course dialog, opened from that one
 
   useEffect(() => {
     // Fires once on subscribe (INITIAL_SESSION) and again on sign-in/out.
@@ -51,7 +77,17 @@ export function Tracker() {
     return () => data.subscription.unsubscribe()
   }, [])
 
+  // The session is known now, so the landing page may show again: after signing out, or if the saved session had expired.
+  useEffect(() => {
+    if (me !== undefined) delete document.documentElement.dataset.session
+  }, [me])
+
   const userId = me?.id
+  // Not a router redirect: that would remount Tracker and lose `recovering`.
+  useEffect(() => {
+    if (userId && pathname !== "/") window.history.replaceState(null, "", "/")
+  }, [userId, pathname])
+
   // Keyed on the user id, not the `me` object, so token refreshes don't reload.
   useEffect(() => {
     if (!userId) {
@@ -113,8 +149,9 @@ export function Tracker() {
     )
   }
 
-  if (me === undefined) return null
-  if (me === null) return <Welcome onPasswordNotSaved={() => setRecovering(true)} />
+  if (!me && pathname === "/") return <Welcome /> // also while the session is being read, so the server sends it
+  if (me === undefined) return null // not the form: submitted before this script loads, it would put the password in the URL
+  if (me === null) return <AccountForm signup={pathname === "/signup"} onPasswordNotSaved={() => setRecovering(true)} />
   if (recovering) return <NewPassword />
 
   const canCreate = data.isCreator // only accounts the owner added to `creators`
@@ -124,9 +161,27 @@ export function Tracker() {
     setCursor({ year: d.getUTCFullYear(), month: d.getUTCMonth() })
   }
   const monthLabel = formatDay(`${cursor.year}-${String(cursor.month + 1).padStart(2, "0")}-01`, { month: "long", year: "numeric" })
-  const courseName = (id: string) => data.courses.find((c) => c.id === id)?.name ?? "Unknown course"
-  const editAssignment = (item: Assignment) => setTarget({ kind: "assignment", item })
-  const editNote = (item: Note) => setTarget({ kind: "note", item })
+  const now = new Date().toISOString()
+  const colors = courseColors(data.courses)
+  const courseOf = (id: string) => {
+    const c = data.courses.find((c) => c.id === id)
+    return { code: c?.code ?? "?", name: c?.name ?? "Unknown course", color: colors.get(id) ?? "" }
+  }
+  // Ignore a picked course the user has since left, or the filter would match nothing.
+  const courseIds = filter.courseIds.filter((id) => data.courses.some((c) => c.id === id))
+  const inFilter = (x: { courseId: string }) => !courseIds.length || courseIds.includes(x.courseId)
+  const shown = data.assignments.filter(inFilter)
+  const filterMenu = <FilterMenu courses={data.courses} courseOf={courseOf} filter={{ ...filter, courseIds }} onChange={setFilter} />
+  const showView = (v: View) => {
+    setView(v)
+    window.history.replaceState(null, "", `#${v}`)
+  }
+  const openItem = (t: DialogTarget) => {
+    setTarget(t)
+    setItemOpen(true)
+  }
+  const editAssignment = (item: Assignment) => openItem({ kind: "assignment", item })
+  const editNote = (item: Note) => openItem({ kind: "note", item })
   // Owning a course isn't enough: a creator removed from `creators` loses write access, so they get read-only views.
   const owned = canCreate ? data.courses.filter((c) => c.ownerId === me.id) : []
   // Users see every course they enrolled in, but change only the ones they own.
@@ -135,37 +190,46 @@ export function Tracker() {
   return (
     <main className="mx-auto flex min-h-screen max-w-6xl flex-col gap-4 px-3 py-6 sm:px-6">
       <header className="flex flex-wrap items-center gap-3">
-        <div className="mr-auto">
-          <h1 className="text-xl font-semibold">Cohort Assignments</h1>
-          <p className="text-xs text-muted-foreground">All times Eastern (ET)</p>
-        </div>
-        <div className="flex rounded-lg bg-muted p-1">
-          <Button size="sm" variant={view === "calendar" ? "outline" : "ghost"} onClick={() => setView("calendar")}>
-            <CalendarDays /> Calendar
-          </Button>
-          <Button size="sm" variant={view === "upcoming" ? "outline" : "ghost"} onClick={() => setView("upcoming")}>
-            <List /> Upcoming
-          </Button>
-          <Button size="sm" variant={view === "courses" ? "outline" : "ghost"} onClick={() => setView("courses")}>
-            <BookOpen /> Courses
-          </Button>
-        </div>
-        {canCreate && (
-          <Button onClick={() => setTarget({ kind: "new", date: today })}>
-            <Plus /> New
-          </Button>
-        )}
-        <span className="text-sm text-muted-foreground">{me.label}</span>
-        <Button
-          size="sm"
-          variant="ghost"
-          onClick={() => db.supabase.auth.signOut()}
-        >
-          <LogOut /> Sign out
-        </Button>
+        <h1 className="mr-auto font-semibold tracking-tight">I Hate eClass</h1>
+        {/* phones: the tabs drop to a full-width second row */}
+        <nav aria-label="Views" className="order-last flex w-full sm:order-none sm:w-auto">
+          {VIEWS.map(([v, label]) => (
+            <Button
+              key={v}
+              size="sm"
+              variant="ghost"
+              aria-current={view === v ? "page" : undefined}
+              className={cn("flex-1 sm:flex-none", view !== v && "text-muted-foreground")}
+              onClick={() => showView(v)}
+            >
+              {label}
+            </Button>
+          ))}
+        </nav>
+        <Menu.Root>
+          <Menu.Trigger render={<Button size="icon" variant="ghost" aria-label="Account" />}>
+            <CircleUser className="size-5" />
+          </Menu.Trigger>
+          <Menu.Portal>
+            <Menu.Positioner align="end" sideOffset={4} className="z-50">
+              <Menu.Popup className={menuPopup}>
+                <Menu.Group>
+                  <Menu.GroupLabel className="px-2 py-1.5 text-xs text-muted-foreground">{me.label}</Menu.GroupLabel>
+                  <Menu.Item
+                    // "local": this device only, and it works offline; the default needs the network and signs out every device
+                    onClick={() => db.supabase.auth.signOut({ scope: "local" })}
+                    className={menuItem}
+                  >
+                    Sign out
+                  </Menu.Item>
+                </Menu.Group>
+              </Menu.Popup>
+            </Menu.Positioner>
+          </Menu.Portal>
+        </Menu.Root>
       </header>
       {error && (
-        <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
+        <p role="alert" className="appear text-sm text-destructive">
           {error}
         </p>
       )}
@@ -175,80 +239,135 @@ export function Tracker() {
       ) : view === "courses" ? (
         <CoursesView
           courses={data.courses}
+          selectedId={courseId}
+          courseOf={courseOf}
+          onSelect={setCourseId}
+          onFindCourse={() => setPicking(true)}
           resources={data.resources}
           assignments={data.assignments}
           done={data.done}
           userId={me.id}
           canCreate={canCreate}
-          // The database trigger enrolls the creator in their new course.
-          onAddCourse={(c) => save(db.addCourse(c), () => setData((d) => ({ ...d, courses: [...d.courses, c] })))}
+          onUpdateCourse={(c) => save(db.updateCourse(c), () => setData((d) => ({ ...d, courses: upsert(d.courses, c) })))}
           onDeleteCourse={(id) =>
             run(db.deleteCourse(id, data.resources.filter((r) => r.courseId === id)), () => setData((d) => dropCourse(d, id)))
           }
-          onEnroll={(id) => save(db.enroll(id), () => setReloads((n) => n + 1))}
           onUnenroll={(id) => run(db.unenroll(id), () => setData((d) => dropCourse(d, id)))}
+          onAddAssignment={(courseId) => openItem({ kind: "new", date: today, courseId })}
           onEditAssignment={editAssignment}
           onAddResource={(r, file) =>
             save(db.addResource(me.id, r, file), ({ resource }) => setData((d) => ({ ...d, resources: [...d.resources, resource] })))
           }
           onDeleteResource={(r) => run(db.deleteResource(r), () => setData((d) => ({ ...d, resources: d.resources.filter((x) => x.id !== r.id) })))}
         />
+      ) : data.courses.length === 0 ? (
+        <NoCourses onFindCourse={() => setPicking(true)} />
       ) : view === "calendar" ? (
         <>
-          <div className="flex items-center gap-2">
-            <Button size="icon" variant="outline" aria-label="Previous month" onClick={() => shiftMonth(-1)}>
+          <div className="flex items-center gap-1">
+            <h2 className="mr-auto text-lg font-medium">{monthLabel}</h2>
+            {filterMenu}
+            {(cursor.year !== thisMonth.year || cursor.month !== thisMonth.month) && (
+              <Button size="sm" variant="ghost" onClick={() => setCursor(thisMonth)}>
+                Today
+              </Button>
+            )}
+            <Button size="icon" variant="ghost" aria-label="Previous month" onClick={() => shiftMonth(-1)}>
               <ChevronLeft />
             </Button>
-            <Button size="icon" variant="outline" aria-label="Next month" onClick={() => shiftMonth(1)}>
+            <Button size="icon" variant="ghost" aria-label="Next month" onClick={() => shiftMonth(1)}>
               <ChevronRight />
-            </Button>
-            <h2 className="text-lg font-medium">{monthLabel}</h2>
-            <Button
-              size="sm"
-              variant="ghost"
-              className="ml-auto"
-              onClick={() => setCursor({ year: Number(today.slice(0, 4)), month: Number(today.slice(5, 7)) - 1 })}
-            >
-              Today
             </Button>
           </div>
           <MonthCalendar
+            key={monthLabel} // a new month eases in
             {...cursor}
             today={today}
-            assignments={data.assignments}
-            notes={data.notes}
+            now={now}
+            assignments={filter.hideDone ? shown.filter((a) => !data.done.has(a.id)) : shown}
+            notes={data.notes.filter(inFilter)}
             done={data.done}
-            courseName={courseName}
-            onAdd={canCreate ? (date) => setTarget({ kind: "new", date }) : undefined}
+            courseOf={courseOf}
+            onAdd={owned.length > 0 ? (date) => openItem({ kind: "new", date }) : undefined}
             onEditAssignment={editAssignment}
             onEditNote={editNote}
           />
         </>
       ) : (
-        <UpcomingList
-          today={today}
-          now={new Date().toISOString()}
-          assignments={data.assignments}
-          notes={data.notes}
-          done={data.done}
-          courseName={courseName}
-          onEditAssignment={editAssignment}
-          onEditNote={editNote}
-        />
+        <>
+          <div className="mx-auto flex w-full max-w-3xl items-center justify-between pl-3">
+            <h2 className="text-lg font-medium">Assignments</h2>
+            {filterMenu}
+          </div>
+          <UpcomingList
+            key={String(filter.hideDone)} // forget what was just ticked, so turning the filter on hides it
+            today={today}
+            now={now}
+            assignments={shown}
+            hideDone={filter.hideDone}
+            done={data.done}
+            courseOf={courseOf}
+            onToggleDone={async (id) => setError(await toggleDone(id))}
+            onEditAssignment={editAssignment}
+          />
+        </>
       )}
 
+      <Dialog open={picking} onOpenChange={setPicking}>
+        <DialogContent className="sm:max-w-md">
+          <CourseSearch
+            enrolled={new Set(data.courses.map((c) => c.id))}
+            onEnroll={async (id) => {
+              const err = await save(db.enroll(id), () => setReloads((n) => n + 1))
+              if (!err) setCourseId(id)
+              return err
+            }}
+          />
+          {canCreate && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="-ml-2.5 justify-self-start text-muted-foreground"
+              onClick={() => {
+                setPicking(false)
+                setCreating(true)
+              }}
+            >
+              Create course
+            </Button>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={creating} onOpenChange={setCreating}>
+        <DialogContent>
+          <CourseForm
+            userId={me.id}
+            // The database trigger enrolls the creator in their new course.
+            onSave={(c) => save(db.addCourse(c), () => setData((d) => ({ ...d, courses: [...d.courses, c] })))}
+            onSaved={(id) => {
+              setCourseId(id)
+              setCreating(false)
+            }}
+          />
+        </DialogContent>
+      </Dialog>
+
       <ItemDialog
+        open={itemOpen}
         target={target}
         courses={readOnly ? data.courses : owned}
         readOnly={readOnly}
         done={data.done}
         onToggleDone={toggleDone}
-        onClose={() => setTarget(null)}
-        onSaveAssignment={(a) => save(db.saveAssignment(a), () => setData((d) => ({ ...d, assignments: upsert(d.assignments, a) })))}
-        onSaveNote={(n) => save(db.saveNote(n), () => setData((d) => ({ ...d, notes: upsert(d.notes, n) })))}
-        onDelete={(kind, id) =>
-          save(db.deleteItem(kind, id), () =>
-            setData((d) => ({ ...d, assignments: d.assignments.filter((a) => a.id !== id), notes: d.notes.filter((n) => n.id !== id) })),
+        onClose={() => setItemOpen(false)}
+        onSaveAssignment={(a, file, old) =>
+          save(db.saveAssignment(me.id, a, file, old), ({ assignment }) => setData((d) => ({ ...d, assignments: upsert(d.assignments, assignment) })))
+        }
+        onSaveNote={(n, isNew) => save(db.saveNote(n, isNew), () => setData((d) => ({ ...d, notes: upsert(d.notes, n) })))}
+        onDelete={(kind, item) =>
+          save(db.deleteItem(kind, item), () =>
+            setData((d) => ({ ...d, assignments: d.assignments.filter((a) => a.id !== item.id), notes: d.notes.filter((n) => n.id !== item.id) })),
           )
         }
       />

@@ -1,79 +1,84 @@
-import { StickyNote } from "lucide-react"
+import { useState } from "react"
 import { cn } from "@/lib/utils"
-import { type Assignment, type Note, courseColor, daysBetween, etDate, etTime, formatDay } from "@/lib/tracker"
+import { type Assignment, type CourseLabel, daysBetween, etDate, etTime, formatDay } from "@/lib/tracker"
 
 type Props = {
   today: string
   now: string
   assignments: Assignment[]
-  notes: Note[]
   done: Set<string>
-  courseName: (id: string) => string
+  hideDone?: boolean
+  courseOf: (id: string) => CourseLabel
+  onToggleDone: (id: string) => void
   onEditAssignment: (a: Assignment) => void
-  onEditNote: (n: Note) => void
 }
 
-function relative(today: string, date: string) {
+function dayLabel(today: string, date: string) {
   const n = daysBetween(today, date)
-  return n === 0 ? "Today" : n === 1 ? "Tomorrow" : `in ${n} days`
+  return n === 0 ? "Today" : n === 1 ? "Tomorrow" : formatDay(date)
 }
 
-export function UpcomingList({ today, now, assignments, notes, done, courseName, onEditAssignment, onEditNote }: Props) {
+export function UpcomingList({ today, now, assignments, done, hideDone, courseOf, onToggleDone, onEditAssignment }: Props) {
+  // Items ticked just now stay listed even where done ones are hidden, so a mis-tap can be undone.
+  const [ticked, setTicked] = useState<string[]>([])
   const sorted = [...assignments].sort((a, b) => a.due.localeCompare(b.due))
-  const overdue = sorted.filter((a) => a.due < now && !done.has(a.id))
-  const upcoming = sorted.filter((a) => a.due >= now)
-  const days = [...new Set([...upcoming.map((a) => etDate(a.due)), ...notes.map((n) => n.date).filter((d) => d >= today)])].sort()
+  const open = (a: Assignment) => !done.has(a.id) || ticked.includes(a.id)
+  const overdue = sorted.filter((a) => a.due < now && open(a))
+  const upcoming = sorted.filter((a) => a.due >= now && (!hideDone || open(a)))
+  const days = [...new Set(upcoming.map((a) => etDate(a.due)))] // in order: upcoming is sorted
 
-  const row = (a: Assignment, showDate = false) => (
-    <li key={a.id}>
-      <button
-        type="button"
-        onClick={() => onEditAssignment(a)}
-        className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left hover:bg-muted"
-      >
-        <span className={cn("max-w-2/5 shrink-0 truncate rounded border px-1.5 py-0.5 text-xs font-medium", courseColor(courseName(a.courseId)))}>{courseName(a.courseId)}</span>
-        <span className={cn("min-w-0 flex-1 truncate font-medium", done.has(a.id) && "text-muted-foreground line-through")}>{a.title}</span>
-        <span className="shrink-0 text-xs text-muted-foreground">
-          {showDate && `${formatDay(etDate(a.due))}, `}
-          {etTime(a.due)}
-        </span>
-      </button>
-    </li>
-  )
+  const row = (a: Assignment, showDate = false) => {
+    const course = courseOf(a.courseId)
+    return (
+      <li key={a.id} className="flex items-center rounded-lg transition-colors hover:bg-muted">
+        <label className="shrink-0 cursor-pointer p-3">
+          <input
+            type="checkbox"
+            checked={done.has(a.id)}
+            onChange={() => {
+              setTicked((ids) => [...ids, a.id])
+              onToggleDone(a.id)
+            }}
+            aria-label={`Done: ${a.title}`}
+            className="block size-4 cursor-pointer accent-primary"
+          />
+        </label>
+        {/* phones: the title gets its own line, with course and time below */}
+        <button
+          type="button"
+          onClick={() => onEditAssignment(a)}
+          className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1 rounded-lg py-2 pr-3 text-left sm:flex-nowrap"
+        >
+          <span className={cn("min-w-0 basis-full text-sm font-medium transition-colors sm:flex-1 sm:basis-0 sm:truncate", done.has(a.id) && "text-muted-foreground line-through")}>
+            {a.title}
+          </span>
+          <span className="flex max-w-1/2 min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+            <span className={cn("size-1.5 shrink-0 rounded-full", course.color)} />
+            <span className="truncate sm:hidden">{course.code}</span>
+            <span className="hidden truncate sm:inline">{course.name}</span>
+          </span>
+          <span className="shrink-0 text-right text-xs text-muted-foreground tabular-nums sm:min-w-16">
+            {showDate && `${formatDay(etDate(a.due))}, `}
+            {etTime(a.due)}
+          </span>
+        </button>
+      </li>
+    )
+  }
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className="appear mx-auto flex w-full max-w-3xl flex-col gap-6">
       {overdue.length > 0 && (
-        <section className="rounded-xl border border-destructive/30 bg-destructive/5 p-2">
-          <h2 className="px-3 py-1 text-sm font-semibold text-destructive">Overdue</h2>
+        <section>
+          <h3 className="px-3 py-1 text-sm font-semibold text-destructive">Overdue</h3>
           <ul>{overdue.map((a) => row(a, true))}</ul>
         </section>
       )}
       {days.length === 0 && <p className="py-12 text-center text-muted-foreground">Nothing coming up.</p>}
       {days.map((day) => (
-        <section key={day} className="rounded-xl border bg-card p-2">
-          <h2 className="flex items-baseline gap-2 px-3 py-1 text-sm font-semibold">
-            {relative(today, day)}
-            <span className="font-normal text-muted-foreground">{formatDay(day)}</span>
-          </h2>
-          <ul>
-            {notes
-              .filter((n) => n.date === day)
-              .map((n) => (
-                <li key={n.id}>
-                  <button
-                    type="button"
-                    onClick={() => onEditNote(n)}
-                    className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm italic text-muted-foreground hover:bg-muted"
-                  >
-                    <StickyNote className="size-4 shrink-0" />
-                    <span className="not-italic font-medium">{courseName(n.courseId)}:</span>
-                    {n.text}
-                  </button>
-                </li>
-              ))}
-            {upcoming.filter((a) => etDate(a.due) === day).map((a) => row(a))}
-          </ul>
+        <section key={day}>
+          <h3 className="px-3 py-1 text-sm font-semibold">{dayLabel(today, day)}</h3>
+          <ul>{upcoming.filter((a) => etDate(a.due) === day).map((a) => row(a))}</ul>
         </section>
       ))}
     </div>

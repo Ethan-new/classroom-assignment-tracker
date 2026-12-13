@@ -38,6 +38,6 @@
 		"deploy": "vinext-cloudflare deploy",
 		"preview": "npm run build && npm run start --",
 		"cf-typegen": "cf workers types",
-		"test": "node lib/tracker.test.ts && supabase test db"
+		"test": "node lib/tracker.test.ts && node --env-file=.env.development.local lib/db.test.ts && supabase test db"
 	}
 }

@@ -15,13 +15,16 @@ const SIGNED_URL_SECONDS = 60 * 60
 async function signedUrls(paths: string[]) {
   if (!paths.length) return new Map<string, string>()
   const { data, error } = await supabase.storage.from(BUCKET).createSignedUrls(paths, SIGNED_URL_SECONDS)
-  if (error) throw error
+  if (error) {
+    console.error("Couldn't sign file links", error) // dead links until the next reload; due dates must still show
+    return new Map<string, string>()
+  }
   return new Map(data.flatMap((x) => (x.path && x.signedUrl ? [[x.path, x.signedUrl] as const] : [])))
 }
 const opt = <T>(v: T | null) => v ?? undefined
 
 type CourseRow = { id: string; name: string; code: string; instructor: string | null; term: string | null; owner_id: string }
-type AssignmentRow = { id: string; title: string; course_id: string; due: string; description: string | null }
+type AssignmentRow = { id: string; title: string; course_id: string; due: string; description: string | null; file_name: string | null; storage_path: string | null }
 type ResourceRow = {
   id: string
   course_id: string
@@ -68,12 +71,23 @@ export async function loadAll(userId: string) {
     courses: CourseRow & { assignments: (AssignmentRow & { progress: unknown[] })[]; resources: ResourceRow[]; notes: NoteRow[] }
   }
   const rows = (e.data as unknown as Row[]).map((x) => x.courses).sort((a, b) => a.code.localeCompare(b.code))
-  const signed = await signedUrls(rows.flatMap((x) => x.resources.flatMap((r) => (r.storage_path ? [r.storage_path] : []))))
+  const signed = await signedUrls(rows.flatMap((x) => [...x.resources, ...x.assignments].flatMap((r) => (r.storage_path ? [r.storage_path] : []))))
   return {
     courses: rows.map((x) => toCourse(x, names)),
     assignments: rows.flatMap((x) =>
       // normalize "+00:00" to toISOString() form so string comparisons with `now` stay correct
-      x.assignments.map((a): Assignment => ({ id: a.id, title: a.title, courseId: a.course_id, due: new Date(a.due).toISOString(), description: opt(a.description) })),
+      x.assignments.map(
+        (a): Assignment => ({
+          id: a.id,
+          title: a.title,
+          courseId: a.course_id,
+          due: new Date(a.due).toISOString(),
+          description: opt(a.description),
+          fileName: opt(a.file_name),
+          storagePath: opt(a.storage_path),
+          fileUrl: a.storage_path ? signed.get(a.storage_path) : undefined,
+        }),
+      ),
     ),
     resources: rows.flatMap((x) =>
       x.resources.map(
@@ -118,8 +132,25 @@ export const setDone = (assignmentId: string, done: boolean) =>
 export const addCourse = (c: Course) =>
   supabase.from("courses").insert({ id: c.id, name: c.name, code: c.code, instructor: c.instructor ?? null, term: c.term ?? null })
 
+// RLS makes a forbidden update a silent no-op, and updating a deleted row changes nothing: report both as an RLS violation.
+const NOTHING_SAVED = { code: "42501", message: "Nothing was saved." }
+
+export async function updateCourse(c: Course) {
+  const { data, error } = await supabase
+    .from("courses")
+    .update({ name: c.name, code: c.code, instructor: c.instructor ?? null, term: c.term ?? null })
+    .eq("id", c.id)
+    .select("id")
+  if (error) return { error }
+  return { error: data.length ? null : NOTHING_SAVED }
+}
+
 /** Deletes the course's files first, so a failure leaves nothing public that the user thinks is gone. */
 export async function deleteCourse(id: string, resources: Resource[]) {
+  // The UI blocks this too, but its data may be old, and the delete would cascade to assignments and students' done marks.
+  const { count, error } = await supabase.from("assignments").select("id", { count: "exact", head: true }).eq("course_id", id)
+  if (error) return { error }
+  if (count !== 0) return { error: { message: "This course still has assignments. Reload to see them, then delete them first." } }
   const files = await removeFiles(resources)
   if (files.error) return files
   return deleteById("courses", id)
@@ -132,12 +163,57 @@ async function deleteById(table: "courses" | "assignments" | "notes" | "resource
   return { error: data.length ? null : { message: "Nothing was deleted: you may no longer have permission, or it's already gone. Reload to see the latest." } }
 }
 
-export const saveAssignment = (a: Assignment) =>
-  supabase.from("assignments").upsert({ id: a.id, course_id: a.courseId, title: a.title, due: a.due, description: a.description ?? null })
+/** Uploads the PDF (if any) under the creator's folder, then saves the row. `old` is the assignment before this edit, or
+ * undefined for a new one; its file is deleted if this save replaced or removed it. Returns the saved assignment. */
+export async function saveAssignment(ownerId: string, a: Assignment, file?: File, old?: Assignment) {
+  if (file) {
+    // A new path each time, so a failed save leaves the previous file intact.
+    const storagePath = `${ownerId}/${crypto.randomUUID()}.pdf`
+    const up = await supabase.storage.from(BUCKET).upload(storagePath, file)
+    if (up.error) return { error: up.error, assignment: a }
+    a = { ...a, fileName: file.name, storagePath }
+  }
+  const row = { course_id: a.courseId, title: a.title, due: a.due, description: a.description ?? null }
+  const fileRow = { file_name: a.fileName ?? null, storage_path: a.storagePath ?? null }
+  // This page may be out of date. So not an upsert, which would bring back an assignment deleted in another tab, and the
+  // file is written only if this edit changed it, or it would undo a newer file.
+  const { data, error } = await (
+    old
+      ? supabase.from("assignments").update({ ...row, ...(a.storagePath !== old.storagePath && fileRow) }).eq("id", a.id)
+      : supabase.from("assignments").insert({ id: a.id, ...row, ...fileRow })
+  )
+    .select("file_name, storage_path")
+    .maybeSingle()
+  if (error || !data) {
+    if (file) await removeFiles([a]) // don't leave an orphaned file
+    return { error: error ?? NOTHING_SAVED, assignment: a }
+  }
+  // If this fails, the old file stays in storage but students can't read it: no assignment names it any more.
+  if (old?.storagePath && old.storagePath !== a.storagePath) await removeFiles([old])
+  const storagePath = opt(data.storage_path as string | null) // another tab's file, if it changed there and not here
+  if (storagePath !== old?.storagePath) {
+    // A failed signing only leaves a dead link until the next reload.
+    const fileUrl = storagePath && (await supabase.storage.from(BUCKET).createSignedUrl(storagePath, SIGNED_URL_SECONDS)).data?.signedUrl
+    a = { ...a, fileName: opt(data.file_name as string | null), storagePath, fileUrl }
+  }
+  return { error: null, assignment: a }
+}
 
-export const saveNote = (n: Note) => supabase.from("notes").upsert({ id: n.id, course_id: n.courseId, date: n.date, text: n.text })
+/** Not an upsert, for the same reason as in saveAssignment. */
+export async function saveNote(n: Note, isNew: boolean) {
+  const row = { course_id: n.courseId, date: n.date, text: n.text }
+  if (isNew) return supabase.from("notes").insert({ id: n.id, ...row })
+  const { data, error } = await supabase.from("notes").update(row).eq("id", n.id).select("id")
+  if (error) return { error }
+  return { error: data.length ? null : NOTHING_SAVED }
+}
 
-export const deleteItem = (kind: "assignment" | "note", id: string) => deleteById(`${kind}s` as const, id)
+/** Deletes an assignment's file first, then the row; see deleteCourse. */
+export async function deleteItem(kind: "assignment" | "note", item: { id: string; storagePath?: string }) {
+  const files = await removeFiles([item])
+  if (files.error) return files
+  return deleteById(`${kind}s` as const, item.id)
+}
 
 /** Uploads the file (if any) under the creator's folder, then saves the row. Returns the saved resource. */
 export async function addResource(ownerId: string, r: Resource, file?: File) {
@@ -168,7 +244,7 @@ export async function addResource(ownerId: string, r: Resource, file?: File) {
   return { error, resource: r }
 }
 
-const removeFiles = async (rs: Resource[]) => {
+const removeFiles = async (rs: { storagePath?: string }[]) => {
   const paths = rs.flatMap((r) => (r.storagePath ? [r.storagePath] : []))
   return paths.length ? supabase.storage.from(BUCKET).remove(paths) : { error: null }
 }
