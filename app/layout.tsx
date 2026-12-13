@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import "./globals.css";
 import { Geist } from "next/font/google";
+import { headers } from "next/headers";
 import { cn } from "@/lib/utils";
 
 const geist = Geist({subsets:['latin'],variable:'--font-sans'});
@@ -14,12 +15,12 @@ export const metadata: Metadata = {
 // a saved Supabase session hides that page (see Welcome), so signed-in users don't see it flash. Tracker removes the mark.
 const MARK_SESSION = `try{if(Object.keys(localStorage).some(k=>/^sb-.+-auth-token$/.test(k)))document.documentElement.dataset.session=""}catch{}`;
 
-export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+export default async function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
     // suppressHydrationWarning: the script adds an attribute to <html> before React starts
     <html lang="en" className={cn("font-sans", geist.variable)} suppressHydrationWarning>
       <head>
-        <script dangerouslySetInnerHTML={{ __html: MARK_SESSION }} />
+        <script nonce={(await headers()).get("x-nonce") ?? undefined} dangerouslySetInnerHTML={{ __html: MARK_SESSION }} />
       </head>
       <body>{children}</body>
     </html>
