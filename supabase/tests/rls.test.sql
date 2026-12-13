@@ -2,7 +2,7 @@
 -- The write rules live only in RLS, so this is the test that fails if a migration loosens them.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(47);
+select plan(50);
 -- Start empty: seed data would clash with the ids and exact counts below. Cascades to all app rows; rolled back at the end.
 delete from auth.users;
 
@@ -24,6 +24,14 @@ select throws_ok($$ insert into auth.users (id, is_anonymous) values (gen_random
   'anonymous users cannot sign up');
 select throws_ok($$ insert into auth.users (id, email) values (gen_random_uuid(), '"a@yorku.ca@"@evil.com') $$, '42501', null,
   'a yorku.ca in the local part does not count as a YorkU email');
+
+-- The institution is set once, so the email it came from must not change
+select throws_ok($$ update auth.users set email = 'student@evil.com' where id = '22222222-2222-2222-2222-222222222222' $$, '42501', null,
+  'an email cannot be changed');
+with u as (update auth.users set email_change = 'student@evil.com', email_change_sent_at = now() where id = '22222222-2222-2222-2222-222222222222' returning *)
+  select ok(email_change = '' and email_change_sent_at is not null, 'a requested email change is dropped, but its resend cooldown is kept') from u;
+select lives_ok($$ update auth.users set email_confirmed_at = now(), email_change = '', encrypted_password = 'x' where id = '22222222-2222-2222-2222-222222222222' $$,
+  'other account updates still work');
 
 -- Approved creator
 set local role authenticated;

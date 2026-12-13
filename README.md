@@ -37,6 +37,7 @@ Don't run `supabase config push`: `config.toml` holds localhost URLs and a CAPTC
 
 - "Confirm email" must stay on: it is what proves someone owns their YorkU address.
 - CAPTCHA protection must stay on, with Turnstile and the widget's secret key: it stops scripts from sending sign-up and reset emails. Turn it on only after deploying a version that sends the token, or nobody can sign in.
+- Email codes must stay at 8 digits and expire after 600 seconds: checking a code needs no CAPTCHA, so short or long-lived ones can be guessed.
 - Site URL and redirect list: `https://ihateeclass.com`.
 - The "Reset password" email template must include `{{ .Token }}`; the app asks for that code.
 - The "Confirm signup" email template must include `{{ .Token }}` and no link: school mail scanners open links, which would confirm the account without its owner. Change it together with the deploy that asks for the code, or new users can't confirm.
