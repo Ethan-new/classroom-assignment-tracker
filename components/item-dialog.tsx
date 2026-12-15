@@ -36,7 +36,7 @@ export function ItemDialog({ open, target, ...props }: Props) {
   return (
     <Dialog open={open} onOpenChange={(o) => !o && !busy && props.onClose()}>
       {/* Not autoFocus: it runs before the dialog notes where focus was, so closing couldn't return it there. */}
-      <DialogContent initialFocus={() => document.getElementById("title") ?? document.getElementById("text")}>
+      <DialogContent initialFocus={() => document.getElementById(target?.kind === "note" ? "text" : "title")}>
         {target &&
           (props.readOnly && target.kind !== "new" ? (
             <ItemDetails key={target.item.id} target={target} busy={busy} setBusy={setBusy} {...props} />
@@ -111,6 +111,7 @@ function ItemForm({ target, courses, done, busy, setBusy, onToggleDone, onClose,
   const n = target.kind === "note" ? target.item : undefined
   const date = target.kind === "new" ? target.date : a ? etDate(a.due) : n!.date
   const editing = target.kind !== "new"
+  const isNote = type === "note" // the other type's fields stay in the form, hidden and disabled, so switching loses nothing typed
   const [error, setError] = useState("")
   const [keepFile, setKeepFile] = useState(Boolean(a?.storagePath)) // false once its PDF is removed; applied on Save
 
@@ -165,6 +166,7 @@ function ItemForm({ target, courses, done, busy, setBusy, onToggleDone, onClose,
               type="button"
               role="radio"
               aria-checked={type === t}
+              disabled={busy}
               onClick={() => setType(t)}
               className={cn("font-medium capitalize transition-colors", type !== t && "text-muted-foreground hover:text-foreground")}
             >
@@ -177,14 +179,11 @@ function ItemForm({ target, courses, done, busy, setBusy, onToggleDone, onClose,
       <fieldset disabled={busy} className="min-w-0">
         {/* pr-8 when editing: the close button sits beside this row */}
         <div className={cn("border-b pb-1 focus-within:border-ring", editing && "pr-8")}>
-          {type === "assignment" ? (
-            <Input id="title" name="title" aria-label="Title" placeholder="Title" required defaultValue={a?.title} className={cn(bare, "text-lg font-medium md:text-lg")} />
-          ) : (
-            <Textarea id="text" name="text" aria-label="Note" required defaultValue={n?.text} placeholder="No class, review session, exam…" className={bare} />
-          )}
+          <Input id="title" name="title" hidden={isNote} disabled={isNote} aria-label="Title" placeholder="Title" required defaultValue={a?.title} className={cn(bare, "text-lg font-medium md:text-lg")} />
+          <Textarea id="text" name="text" hidden={!isNote} disabled={!isNote} aria-label="Note" required defaultValue={n?.text} placeholder="No class, review session, exam…" className={bare} />
         </div>
         <Row label="Course" id="course">
-          {/* native select styled like Input; no Select in components/ui yet */}
+          {/* native select; no Select in components/ui yet */}
           <div className="relative min-w-0 flex-1">
             <select
               id="course"
@@ -205,33 +204,29 @@ function ItemForm({ target, courses, done, busy, setBusy, onToggleDone, onClose,
             <ChevronDown className="pointer-events-none absolute top-2 right-0 size-4 text-muted-foreground" aria-hidden />
           </div>
         </Row>
-        <Row label={type === "assignment" ? "Due (ET)" : "Date"} id="date">
+        <Row label={isNote ? "Date" : "Due (ET)"} id="date">
           <div className="flex min-w-0 flex-wrap gap-x-3">
             <Input id="date" name="date" type="date" required defaultValue={date} className={cn(bare, "w-auto")} />
-            {type === "assignment" && (
-              <Input name="time" type="time" aria-label="Time (ET)" required defaultValue={a ? etTime24(a.due) : "23:59"} className={cn(bare, "w-auto")} />
-            )}
+            <Input name="time" type="time" hidden={isNote} disabled={isNote} aria-label="Time (ET)" required defaultValue={a ? etTime24(a.due) : "23:59"} className={cn(bare, "w-auto")} />
           </div>
         </Row>
-        {type === "assignment" && (
-          <>
-            <div className="border-b py-1 focus-within:border-ring">
-              <Textarea name="description" aria-label="Description" placeholder="Description" defaultValue={a?.description} className={cn(bare, "max-h-64 min-h-24")} />
+        <fieldset hidden={isNote} disabled={isNote} className="min-w-0">
+          <div className="border-b py-1 focus-within:border-ring">
+            <Textarea name="description" aria-label="Description" placeholder="Description" defaultValue={a?.description} className={cn(bare, "max-h-64 min-h-24")} />
+          </div>
+          {a && keepFile ? (
+            <div className="flex items-center gap-2 pt-2">
+              <FileLink a={a} />
+              <Button type="button" size="sm" variant="ghost" className="ml-auto text-muted-foreground" aria-label="Remove PDF" onClick={() => setKeepFile(false)}>
+                Remove
+              </Button>
             </div>
-            {a && keepFile ? (
-              <div className="flex items-center gap-2 pt-2">
-                <FileLink a={a} />
-                <Button type="button" size="sm" variant="ghost" className="ml-auto text-muted-foreground" aria-label="Remove PDF" onClick={() => setKeepFile(false)}>
-                  Remove
-                </Button>
-              </div>
-            ) : (
-              <Row label="PDF" id="file">
-                <Input id="file" name="file" type="file" accept=".pdf" className={cn(bare, "text-muted-foreground")} />
-              </Row>
-            )}
-          </>
-        )}
+          ) : (
+            <Row label="PDF" id="file">
+              <Input id="file" name="file" type="file" accept=".pdf" className={cn(bare, "text-muted-foreground")} />
+            </Row>
+          )}
+        </fieldset>
       </fieldset>
 
       {error && (
