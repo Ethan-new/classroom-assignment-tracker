@@ -65,12 +65,23 @@ export function Tracker() {
   const [courseId, setCourseId] = useState<string>() // selected in the Courses tab
   const [picking, setPicking] = useState(false) // the add-course dialog
   const [creating, setCreating] = useState(false) // the create-course dialog, opened from that one
+  const [creatingBusy, setCreatingBusy] = useState(false)
+
+  // Also kept in sessionStorage, so a reload doesn't skip choosing the password.
+  const markRecovering = (on: boolean) => {
+    setRecovering(on)
+    try {
+      if (on) sessionStorage.setItem("recovering", "1")
+      else sessionStorage.removeItem("recovering")
+    } catch {} // storage is blocked: then a reload signs the user out anyway
+  }
 
   useEffect(() => {
     // Fires once on subscribe (INITIAL_SESSION) and again on sign-in/out.
     const { data } = db.supabase.auth.onAuthStateChange((event, session) => {
-      if (event === "PASSWORD_RECOVERY") setRecovering(true)
-      if (event === "USER_UPDATED" || event === "SIGNED_OUT") setRecovering(false)
+      if (event === "PASSWORD_RECOVERY") markRecovering(true)
+      else if (event === "USER_UPDATED" || !session) markRecovering(false)
+      else if (event === "INITIAL_SESSION" && sessionStorage.getItem("recovering")) setRecovering(true)
       const u = session?.user
       setMe(u ? { id: u.id, label: u.email ?? "" } : null)
     })
@@ -109,10 +120,10 @@ export function Tracker() {
     }
   }, [userId, reloads])
 
-  // Coming back to an old tab: fetch fresh data, and new file links before the old ones expire.
+  // Coming back to an old tab: fetch fresh data, and new file links before the old ones expire. Also retries a failed first load.
   useEffect(() => {
     const refresh = () => {
-      if (document.visibilityState !== "visible" || !loadedAt || Date.now() - loadedAt < STALE_MS) return
+      if (document.visibilityState !== "visible" || Date.now() - loadedAt < STALE_MS) return
       setError("") // a previous refresh may have failed while offline
       setReloads((n) => n + 1)
     }
@@ -151,7 +162,7 @@ export function Tracker() {
 
   if (!me && pathname === "/") return <Welcome /> // also while the session is being read, so the server sends it
   if (me === undefined) return null // not the form: submitted before this script loads, it would put the password in the URL
-  if (me === null) return <AccountForm signup={pathname === "/signup"} onPasswordNotSaved={() => setRecovering(true)} />
+  if (me === null) return <AccountForm signup={pathname === "/signup"} onPasswordNotSaved={() => markRecovering(true)} />
   if (recovering) return <NewPassword />
 
   const canCreate = data.isCreator // only accounts the owner added to `creators`
@@ -339,10 +350,12 @@ export function Tracker() {
         </DialogContent>
       </Dialog>
 
-      <Dialog open={creating} onOpenChange={setCreating}>
+      <Dialog open={creating} onOpenChange={(o) => !creatingBusy && setCreating(o)}>
         <DialogContent>
           <CourseForm
             userId={me.id}
+            busy={creatingBusy}
+            setBusy={setCreatingBusy}
             // The database trigger enrolls the creator in their new course.
             onSave={(c) => save(db.addCourse(c), () => setData((d) => ({ ...d, courses: [...d.courses, c] })))}
             onSaved={(id) => {

@@ -29,7 +29,7 @@ type Props = {
   onDelete: (kind: "assignment" | "note", item: Assignment | Note) => Promise<string>
 }
 // Lives in ItemDialog so it can refuse to close while a save (maybe an upload) runs: closing would hide its error.
-type Busy = { busy: boolean; setBusy: (busy: boolean) => void }
+export type Busy = { busy: boolean; setBusy: (busy: boolean) => void }
 
 export function ItemDialog({ open, target, ...props }: Props) {
   const [busy, setBusy] = useState(false)

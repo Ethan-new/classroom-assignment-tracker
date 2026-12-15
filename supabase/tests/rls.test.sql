@@ -2,7 +2,7 @@
 -- The write rules live only in RLS, so this is the test that fails if a migration loosens them.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(50);
+select plan(60);
 -- Start empty: seed data would clash with the ids and exact counts below. Cascades to all app rows; rolled back at the end.
 delete from auth.users;
 
@@ -42,6 +42,8 @@ select is((select count(*)::int from public.enrollments), 1, 'creator is enrolle
 with u as (update public.courses set name = 'Writing II', term = 'Fall 2026' returning 1) select is(count(*)::int, 1, 'creator edits their course') from u;
 select lives_ok($$ insert into public.assignments (id, course_id, title, due) values ('bbbbbbbb-0000-0000-0000-000000000000', 'aaaaaaaa-0000-0000-0000-000000000000', 'Essay', now()) $$,
   'creator adds an assignment');
+select lives_ok($$ insert into public.notes (course_id, date, text) values ('aaaaaaaa-0000-0000-0000-000000000000', current_date, 'No class') $$,
+  'creator adds a note');
 select throws_ok($$ insert into public.assignments (course_id, title, due) values ('aaaaaaaa-0000-0000-0000-000000000000', ' ', now()) $$, '23514', null,
   'assignment title cannot be blank');
 select throws_ok($$ insert into public.notes (course_id, date, text) values ('aaaaaaaa-0000-0000-0000-000000000000', current_date, '') $$, '23514', null,
@@ -60,7 +62,14 @@ select throws_ok($$ insert into public.assignments (course_id, title, due) value
   'other creator cannot add to someone else''s course');
 select throws_ok($$ insert into public.notes (course_id, date, text) values ('aaaaaaaa-0000-0000-0000-000000000000', current_date, 'Fake') $$, '42501', null,
   'other creator cannot add a note to someone else''s course');
+select throws_ok($$ insert into public.resources (course_id, kind, title, url) values ('aaaaaaaa-0000-0000-0000-000000000000', 'reading', 'Fake', 'https://x.test') $$, '42501', null,
+  'other creator cannot add a resource to someone else''s course');
 with u as (update public.assignments set title = 'hacked' returning 1) select is(count(*)::int, 0, 'other creator update changes nothing') from u;
+with d as (delete from public.assignments returning 1) select is(count(*)::int, 0, 'other creator cannot delete assignments') from d;
+with u as (update public.notes set text = 'hacked' returning 1) select is(count(*)::int, 0, 'other creator cannot edit notes') from u;
+with d as (delete from public.notes returning 1) select is(count(*)::int, 0, 'other creator cannot delete notes') from d;
+with u as (update public.resources set title = 'hacked' returning 1) select is(count(*)::int, 0, 'other creator cannot edit resources') from u;
+with d as (delete from public.resources returning 1) select is(count(*)::int, 0, 'other creator cannot delete resources') from d;
 with u as (update public.courses set name = 'hacked' returning 1) select is(count(*)::int, 0, 'other creator cannot edit someone else''s course') from u;
 with d as (delete from public.courses returning 1) select is(count(*)::int, 0, 'other creator delete changes nothing') from d;
 select throws_ok($$ insert into storage.objects (bucket_id, name) values ('resources', '11111111-1111-1111-1111-111111111111/x.pdf') $$, '42501', null,
@@ -85,11 +94,15 @@ select lives_ok($$ insert into public.progress (assignment_id) values ('bbbbbbbb
 select is((select count(*)::int from public.enrollments), 0, 'users cannot see other users'' enrollments');
 select is((select count(*)::int from public.courses), 1, 'student sees their institution''s course');
 select is((select count(*)::int from storage.objects), 2, 'student can read their institution''s resource and assignment files, but not the unattached one');
+set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","role":"authenticated"}';
+select is((select count(*)::int from public.progress), 0, 'users cannot see what others marked done');
 
 -- Another institution
 set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","role":"authenticated"}';
 select is((select count(*)::int from public.courses), 0, 'other institution sees no YorkU courses');
 select is((select count(*)::int from public.assignments), 0, 'other institution sees no YorkU assignments');
+select is((select count(*)::int from public.notes), 0, 'other institution sees no YorkU notes');
+select is((select count(*)::int from public.resources), 0, 'other institution sees no YorkU resources');
 select is((select count(*)::int from storage.objects), 0, 'other institution cannot read YorkU files');
 select throws_ok($$ insert into public.enrollments (course_id) values ('aaaaaaaa-0000-0000-0000-000000000000') $$, '42501', null,
   'other institution cannot enroll in a YorkU course');

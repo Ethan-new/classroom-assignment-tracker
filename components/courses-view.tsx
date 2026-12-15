@@ -4,7 +4,7 @@ import { useEffect, useState } from "react"
 import { Pencil, Plus, Trash2, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
-import { Field } from "@/components/item-dialog"
+import { type Busy, Field } from "@/components/item-dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { cn } from "@/lib/utils"
@@ -206,24 +206,24 @@ export function NoCourses({ onFindCourse }: { onFindCourse: () => void }) {
 
 function CourseEdit({ course, userId, onSave }: { course: Course; userId: string; onSave: (c: Course) => Promise<string> }) {
   const [open, setOpen] = useState(false)
+  const [busy, setBusy] = useState(false)
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog open={open} onOpenChange={(o) => !busy && setOpen(o)}>
       <DialogTrigger render={<Button variant="ghost" size="icon-sm" className="text-muted-foreground" aria-label="Edit course" title="Edit course" />}>
         <Pencil />
       </DialogTrigger>
       <DialogContent>
-        <CourseForm course={course} userId={userId} onSave={onSave} onSaved={() => setOpen(false)} />
+        <CourseForm course={course} userId={userId} busy={busy} setBusy={setBusy} onSave={onSave} onSaved={() => setOpen(false)} />
       </DialogContent>
     </Dialog>
   )
 }
 
-type CourseFormProps = { course?: Course; userId: string; onSave: (c: Course) => Promise<string>; onSaved: (id: string) => void }
+type CourseFormProps = { course?: Course; userId: string; onSave: (c: Course) => Promise<string>; onSaved: (id: string) => void } & Busy
 
-/** Dialog content that edits `course`, or creates a new one when there is none. */
-export function CourseForm({ course, userId, onSave, onSaved }: CourseFormProps) {
+/** Dialog content that edits `course`, or creates a new one when there is none. The dialog must not close while `busy`. */
+export function CourseForm({ course, userId, busy, setBusy, onSave, onSaved }: CourseFormProps) {
   const [error, setError] = useState("")
-  const [busy, setBusy] = useState(false)
 
   async function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault()
