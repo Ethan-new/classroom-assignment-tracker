@@ -105,7 +105,9 @@ export function Tracker() {
   const userId = me?.id
   // Not a router redirect: that would remount Tracker and lose `recovering`.
   useEffect(() => {
-    if (userId && pathname !== "/") window.history.replaceState(null, "", "/")
+    if (!userId || pathname === "/") return
+    window.history.replaceState(null, "", "/")
+    document.title = "I Hate eClass" // replaceState keeps the sign-in page's title
   }, [userId, pathname])
 
   // Keyed on the user id, not the `me` object, so token refreshes don't reload.

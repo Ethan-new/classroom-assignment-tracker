@@ -7,8 +7,12 @@ import { cn } from "@/lib/utils";
 const geist = Geist({subsets:['latin'],variable:'--font-sans'});
 
 export const metadata: Metadata = {
-  title: "I Hate eClass",
-  description: "Assignment calendar",
+  metadataBase: new URL("https://ihateeclass.com"),
+  title: { default: "I Hate eClass | Assignment Calendar for York Students", template: "%s | I Hate eClass" },
+  description: "See every York University assignment, deadline, note and reading in one calendar.",
+  // No title or description here: each page's own are used for its link previews.
+  openGraph: { siteName: "I Hate eClass", type: "website", locale: "en_CA" },
+  twitter: { card: "summary" },
 };
 
 // "/" is sent as the landing page, since only the browser knows whether someone is signed in. Runs before the first paint:
