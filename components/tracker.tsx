@@ -120,16 +120,16 @@ export function Tracker() {
     }
   }, [userId, reloads])
 
-  // Coming back to an old tab: fetch fresh data, and new file links before the old ones expire. Also retries a failed first load.
+  // Coming back to an old tab: fetch fresh data, and new file links before the old ones expire. Also retries a failed first load, but not one still running.
   useEffect(() => {
     const refresh = () => {
-      if (document.visibilityState !== "visible" || Date.now() - loadedAt < STALE_MS) return
+      if (document.visibilityState !== "visible" || (loadedAt ? Date.now() - loadedAt < STALE_MS : !error)) return
       setError("") // a previous refresh may have failed while offline
       setReloads((n) => n + 1)
     }
     document.addEventListener("visibilitychange", refresh)
     return () => document.removeEventListener("visibilitychange", refresh)
-  }, [loadedAt])
+  }, [loadedAt, error])
 
   // Apply a local change only once the database accepted it. Returns the error message, "" on success.
   async function save<R extends Result>(op: PromiseLike<R>, apply: (res: R) => void) {
