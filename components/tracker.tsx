@@ -339,6 +339,7 @@ export function Tracker() {
             enrolled={new Set(data.courses.map((c) => c.id))}
             onEnroll={async (id) => {
               const err = await save(db.enroll(id), () => setReloads((n) => n + 1))
+              setError(err) // also above the page: the dialog may have been closed by now
               if (!err) setCourseId(id)
               return err
             }}
