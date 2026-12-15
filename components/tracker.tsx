@@ -29,6 +29,16 @@ const VIEWS = [
 ] as const
 type View = (typeof VIEWS)[number][0]
 
+/** Set while the user still has to choose a password. In localStorage, like the session, so a reload or a new tab can't skip it. */
+const RECOVERING = "recovering"
+function savedRecovering() {
+  try {
+    return localStorage.getItem(RECOVERING) !== null
+  } catch {
+    return false // on the server, or storage is blocked: then a reload signs the user out anyway
+  }
+}
+
 /** The tab named in the URL hash, so a reload keeps it. Otherwise the calendar, or the list on phones, where it reads better. */
 function initialView(): View {
   if (typeof window === "undefined") return "calendar"
@@ -53,7 +63,7 @@ export function Tracker() {
   const pathname = usePathname()
   const [me, setMe] = useState<Me | null>() // undefined while the session is being read
   const [data, setData] = useState<Data>(EMPTY)
-  const [recovering, setRecovering] = useState(false) // signed in with an emailed code, but still has to choose a password
+  const [recovering, setRecovering] = useState(savedRecovering) // signed in with an emailed code, but still has to choose a password
   const [loadedAt, setLoadedAt] = useState(0) // 0 until this user's first load succeeds
   const [reloads, setReloads] = useState(0)
   const [error, setError] = useState("")
@@ -67,21 +77,20 @@ export function Tracker() {
   const [creating, setCreating] = useState(false) // the create-course dialog, opened from that one
   const [creatingBusy, setCreatingBusy] = useState(false)
 
-  // Also kept in sessionStorage, so a reload doesn't skip choosing the password.
   const markRecovering = (on: boolean) => {
     setRecovering(on)
     try {
-      if (on) sessionStorage.setItem("recovering", "1")
-      else sessionStorage.removeItem("recovering")
-    } catch {} // storage is blocked: then a reload signs the user out anyway
+      if (on) localStorage.setItem(RECOVERING, "1")
+      else localStorage.removeItem(RECOVERING)
+    } catch {} // see savedRecovering
   }
 
   useEffect(() => {
     // Fires once on subscribe (INITIAL_SESSION) and again on sign-in/out.
     const { data } = db.supabase.auth.onAuthStateChange((event, session) => {
       if (event === "PASSWORD_RECOVERY") markRecovering(true)
-      else if (event === "USER_UPDATED" || !session) markRecovering(false)
-      else if (event === "INITIAL_SESSION" && sessionStorage.getItem("recovering")) setRecovering(true)
+      // Not on every missing session: offline, an expired one is reported missing but comes back later.
+      else if (event === "USER_UPDATED" || event === "SIGNED_OUT") markRecovering(false)
       const u = session?.user
       setMe(u ? { id: u.id, label: u.email ?? "" } : null)
     })
