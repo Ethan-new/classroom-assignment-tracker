@@ -75,7 +75,8 @@ function ItemDetails({ target, courses, done, busy, setBusy, onToggleDone }: Omi
         {target.kind === "assignment" ? `Due ${formatDay(etDate(target.item.due))}, ${etTime(target.item.due)} ET` : formatDay(target.item.date)}
       </p>
       {text && (
-        <p className="break-words whitespace-pre-wrap">
+        // Only the text scrolls, so the rest stays on screen. tabIndex: Safari can't scroll it by keyboard otherwise.
+        <p tabIndex={0} className="max-h-[50dvh] overflow-y-auto rounded-sm break-words whitespace-pre-wrap outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
           {splitLinks(text).map((part, i) =>
             i % 2 ? (
               <a key={i} href={part} target="_blank" rel="noreferrer" className="underline underline-offset-4">
@@ -154,12 +155,10 @@ function ItemForm({ target, courses, done, busy, setBusy, onToggleDone, onClose,
 
   return (
     <form onSubmit={submit} className="grid grid-cols-1 gap-4">
-      <DialogHeader>
-        <DialogTitle>{editing ? `Edit ${type}` : "Add to calendar"}</DialogTitle>
-      </DialogHeader>
+      <DialogTitle className="sr-only">{editing ? `Edit ${type}` : "Add to calendar"}</DialogTitle>
 
       {!editing && (
-        <div role="radiogroup" aria-label="Type" className="grid grid-cols-2 gap-1 rounded-lg bg-muted p-1">
+        <div role="radiogroup" aria-label="Type" className="flex gap-4 pr-8">
           {(["assignment", "note"] as const).map((t) => (
             <button
               key={t}
@@ -167,7 +166,7 @@ function ItemForm({ target, courses, done, busy, setBusy, onToggleDone, onClose,
               role="radio"
               aria-checked={type === t}
               onClick={() => setType(t)}
-              className={cn("rounded-md py-1 text-sm capitalize", type === t ? "bg-background shadow-sm" : "text-muted-foreground")}
+              className={cn("font-medium capitalize transition-colors", type !== t && "text-muted-foreground hover:text-foreground")}
             >
               {t}
             </button>
@@ -175,68 +174,64 @@ function ItemForm({ target, courses, done, busy, setBusy, onToggleDone, onClose,
         </div>
       )}
 
-      <fieldset disabled={busy} className="contents">
-      <Field label="Course" id="course">
-        {/* native select styled like Input; no Select in components/ui yet */}
-        <div className="relative">
-          <select
-            id="course"
-            name="course"
-            required
-            defaultValue={(target.kind === "new" ? target.courseId : target.item.courseId) ?? ""}
-            className="h-8 w-full min-w-0 appearance-none truncate rounded-lg border border-input bg-transparent pr-8 pl-2.5 text-base md:text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
-          >
-            <option value="" disabled>
-              Choose a course
-            </option>
-            {courses.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.code} · {c.name}
-              </option>
-            ))}
-          </select>
-          <ChevronDown className="pointer-events-none absolute top-2 right-2 size-4 text-muted-foreground" aria-hidden />
-        </div>
-      </Field>
-      {type === "assignment" ? (
-        <>
-          <Field label="Title" id="title">
-            <Input id="title" name="title" required defaultValue={a?.title} />
-          </Field>
-          <div className="grid grid-cols-1 gap-3 min-[375px]:grid-cols-2">
-            <Field label="Due date" id="date">
-              <Input id="date" name="date" type="date" required defaultValue={date} />
-            </Field>
-            <Field label="Time (ET)" id="time">
-              <Input id="time" name="time" type="time" required defaultValue={a ? etTime24(a.due) : "23:59"} />
-            </Field>
-          </div>
-          <Field label="Description" id="description">
-            <Textarea id="description" name="description" defaultValue={a?.description} rows={3} />
-          </Field>
-          {a && keepFile ? (
-            <div className="flex items-center gap-2">
-              <FileLink a={a} />
-              <Button type="button" size="sm" variant="ghost" className="ml-auto text-muted-foreground" aria-label="Remove PDF" onClick={() => setKeepFile(false)}>
-                Remove
-              </Button>
-            </div>
+      <fieldset disabled={busy} className="min-w-0">
+        {/* pr-8 when editing: the close button sits beside this row */}
+        <div className={cn("border-b pb-1 focus-within:border-ring", editing && "pr-8")}>
+          {type === "assignment" ? (
+            <Input id="title" name="title" aria-label="Title" placeholder="Title" required defaultValue={a?.title} className={cn(bare, "text-lg font-medium md:text-lg")} />
           ) : (
-            <Field label="PDF (optional)" id="file">
-              <Input id="file" name="file" type="file" accept=".pdf" />
-            </Field>
+            <Textarea id="text" name="text" aria-label="Note" required defaultValue={n?.text} placeholder="No class, review session, exam…" className={bare} />
           )}
-        </>
-      ) : (
-        <>
-          <Field label="Date" id="date">
-            <Input id="date" name="date" type="date" required defaultValue={date} />
-          </Field>
-          <Field label="Note" id="text">
-            <Textarea id="text" name="text" required defaultValue={n?.text} rows={3} placeholder="No class, review session, exam…" />
-          </Field>
-        </>
-      )}
+        </div>
+        <Row label="Course" id="course">
+          {/* native select styled like Input; no Select in components/ui yet */}
+          <div className="relative min-w-0 flex-1">
+            <select
+              id="course"
+              name="course"
+              required
+              defaultValue={(target.kind === "new" ? target.courseId : target.item.courseId) ?? ""}
+              className="h-8 w-full min-w-0 appearance-none truncate bg-transparent pr-6 text-base outline-none md:text-sm"
+            >
+              <option value="" disabled>
+                Choose a course
+              </option>
+              {courses.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.code} · {c.name}
+                </option>
+              ))}
+            </select>
+            <ChevronDown className="pointer-events-none absolute top-2 right-0 size-4 text-muted-foreground" aria-hidden />
+          </div>
+        </Row>
+        <Row label={type === "assignment" ? "Due (ET)" : "Date"} id="date">
+          <div className="flex min-w-0 flex-wrap gap-x-3">
+            <Input id="date" name="date" type="date" required defaultValue={date} className={cn(bare, "w-auto")} />
+            {type === "assignment" && (
+              <Input name="time" type="time" aria-label="Time (ET)" required defaultValue={a ? etTime24(a.due) : "23:59"} className={cn(bare, "w-auto")} />
+            )}
+          </div>
+        </Row>
+        {type === "assignment" && (
+          <>
+            <div className="border-b py-1 focus-within:border-ring">
+              <Textarea name="description" aria-label="Description" placeholder="Description" defaultValue={a?.description} className={cn(bare, "max-h-64 min-h-24")} />
+            </div>
+            {a && keepFile ? (
+              <div className="flex items-center gap-2 pt-2">
+                <FileLink a={a} />
+                <Button type="button" size="sm" variant="ghost" className="ml-auto text-muted-foreground" aria-label="Remove PDF" onClick={() => setKeepFile(false)}>
+                  Remove
+                </Button>
+              </div>
+            ) : (
+              <Row label="PDF" id="file">
+                <Input id="file" name="file" type="file" accept=".pdf" className={cn(bare, "text-muted-foreground")} />
+              </Row>
+            )}
+          </>
+        )}
       </fieldset>
 
       {error && (
@@ -282,6 +277,20 @@ function FileLink({ a }: { a: Assignment }) {
       <FileText className="size-4 shrink-0 text-muted-foreground" aria-hidden />
       <span className="truncate">{a.fileName}</span>
     </a>
+  )
+}
+
+// Takes the box off an Input or Textarea; the row's line darkens on focus instead.
+const bare = "resize-none rounded-none border-0 px-0 focus-visible:ring-0 disabled:bg-transparent"
+
+function Row({ label, id, children }: { label: string; id: string; children: React.ReactNode }) {
+  return (
+    <div className="flex items-start gap-3 border-b py-1 focus-within:border-ring">
+      <Label htmlFor={id} className="h-8 w-20 shrink-0 font-normal text-muted-foreground">
+        {label}
+      </Label>
+      {children}
+    </div>
   )
 }
 
