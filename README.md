@@ -42,6 +42,14 @@ Don't run `supabase config push`: `config.toml` holds localhost URLs and a CAPTC
 - The "Reset password" email template must include `{{ .Token }}`; the app asks for that code.
 - The "Confirm signup" email template must include `{{ .Token }}` and no link: school mail scanners open links, which would confirm the account without its owner. Change it together with the deploy that asks for the code, or new users can't confirm.
 
+## Add a school
+
+Sign-ups are accepted only from listed email domains. To add one, run this in the Supabase SQL editor (the domain in lowercase):
+
+```sql
+insert into public.institution_domains (domain, institution) values ('example.edu', 'example');
+```
+
 ## Approve a course creator
 
 After they sign up and confirm their email, run this in the Supabase SQL editor:

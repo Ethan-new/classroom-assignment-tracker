@@ -140,7 +140,6 @@ export function groupByWeek(readings: Resource[]) {
   return [...groups].sort(([a], [b]) => (a ?? Infinity) - (b ?? Infinity))
 }
 
-// Inert document/image types only (no HTML/SVG); keep in step with the bucket's allowed_mime_types in the schema migration.
 export const UPLOAD_EXTS = [".pdf", ".doc", ".docx", ".ppt", ".pptx", ".txt", ".md", ".png", ".jpg", ".jpeg", ".gif", ".webp"]
 export const isAllowedFile = (name: string) => UPLOAD_EXTS.some((ext) => name.toLowerCase().endsWith(ext))
 
@@ -149,3 +148,6 @@ export function matchesCourse(c: Course, query: string) {
   const norm = (s: string) => s.toLowerCase().replace(/\s+/g, "")
   return norm([c.code, c.name, c.term, c.instructor, c.creator].filter(Boolean).join("|")).includes(norm(query))
 }
+
+/** null = it worked */
+export type ErrorMessage = string | null

@@ -1,6 +1,7 @@
 // Run: node lib/tracker.test.ts
 import assert from "node:assert/strict"
-import { courseColors, groupByWeek, etDate, etTime24, etToISO, isAllowedFile, isSafeUrl, matchesCourse, monthGrid, shortTime, splitLinks } from "./tracker.ts"
+import { readdirSync, readFileSync } from "node:fs"
+import { courseColors, groupByWeek, etDate, etTime24, etToISO, isAllowedFile, isSafeUrl, matchesCourse, monthGrid, shortTime, splitLinks, UPLOAD_EXTS } from "./tracker.ts"
 
 // EST (UTC-5) in winter, EDT (UTC-4) in summer
 assert.equal(etToISO("2026-01-15", "09:00"), "2026-01-15T14:00:00.000Z")
@@ -56,6 +57,26 @@ assert.ok(!isAllowedFile("evil.html"))
 assert.ok(!isAllowedFile("logo.svg"))
 assert.ok(!isAllowedFile("x.pdf.html"))
 console.log("isAllowedFile ok")
+
+const MIME: Record<string, string> = {
+  ".pdf": "application/pdf",
+  ".doc": "application/msword",
+  ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  ".ppt": "application/vnd.ms-powerpoint",
+  ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  ".txt": "text/plain",
+  ".md": "text/markdown",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".gif": "image/gif",
+  ".webp": "image/webp",
+}
+const migrations = new URL("../supabase/migrations/", import.meta.url)
+const sql = readdirSync(migrations).sort().map((f) => readFileSync(new URL(f, migrations), "utf8")).join("\n")
+const bucketTypes = [...sql.matchAll(/allowed_mime_types[^;]*?array\[([^\]]*)\]/g)].at(-1)![1].match(/[\w.+-]+\/[\w.+-]+/g)!
+assert.deepEqual([...new Set(UPLOAD_EXTS.map((ext) => MIME[ext]))].sort(), bucketTypes.sort(), "UPLOAD_EXTS and the bucket's allowed_mime_types must match")
+console.log("upload types ok")
 
 // course filter: code without the space, name, instructor; empty query matches all
 const engl = { id: "1", name: "Intro to Writing", code: "ENGL 201", instructor: "Dr. Lee", ownerId: "u" }

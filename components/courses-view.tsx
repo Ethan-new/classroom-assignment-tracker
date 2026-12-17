@@ -4,12 +4,12 @@ import { useEffect, useState } from "react"
 import { Pencil, Plus, Trash2, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
-import { type Busy, Field } from "@/components/item-dialog"
+import { type Busy, Field, StayOpenWhileBusy } from "@/components/item-dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { cn } from "@/lib/utils"
 import { listCourses } from "@/lib/db"
-import { type Assignment, type Course, type CourseLabel, type Resource, etDate, etTime, formatDay, groupByWeek, isAllowedFile, isSafeUrl, matchesCourse, UPLOAD_EXTS } from "@/lib/tracker"
+import { type Assignment, type Course, type CourseLabel, type ErrorMessage, type Resource, etDate, etTime, formatDay, groupByWeek, isAllowedFile, isSafeUrl, matchesCourse, UPLOAD_EXTS } from "@/lib/tracker"
 
 type Props = {
   courses: Course[]
@@ -18,24 +18,23 @@ type Props = {
   assignments: Assignment[]
   done: Set<string>
   userId: string
-  canCreate: boolean // approved creator: may edit the courses they own
+  owned: Course[]
   courseOf: (id: string) => CourseLabel
   onSelect: (id: string) => void
   onFindCourse: () => void
-  // These resolve to an error message, "" on success; forms keep what was typed until the save succeeds.
-  onUpdateCourse: (c: Course) => Promise<string>
+  onUpdateCourse: (c: Course) => Promise<ErrorMessage>
   onDeleteCourse: (id: string) => void
   onUnenroll: (courseId: string) => void
-  onAddResource: (r: Resource, file?: File) => Promise<string>
+  onAddResource: (r: Resource, file?: File) => Promise<ErrorMessage>
   onDeleteResource: (r: Resource) => void
   onAddAssignment: (courseId: string) => void
   onEditAssignment: (a: Assignment) => void
 }
 
 export function CoursesView(props: Props) {
-  const { courses, selectedId, resources, assignments, done, userId, canCreate, courseOf, onSelect, onFindCourse, onUpdateCourse, onDeleteCourse, onUnenroll, onAddResource, onDeleteResource, onAddAssignment, onEditAssignment } = props
+  const { courses, selectedId, resources, assignments, done, userId, owned, courseOf, onSelect, onFindCourse, onUpdateCourse, onDeleteCourse, onUnenroll, onAddResource, onDeleteResource, onAddAssignment, onEditAssignment } = props
   const course = courses.find((c) => c.id === selectedId) ?? courses[0]
-  const canEdit = canCreate && course?.ownerId === userId // a removed creator keeps ownership but not write access
+  const canEdit = owned.some((c) => c.id === course?.id)
   const courseResources = resources.filter((r) => r.courseId === course?.id)
   const syllabus = courseResources.filter((r) => r.kind === "syllabus")
   const readings = courseResources.filter((r) => r.kind === "reading")
@@ -146,7 +145,7 @@ export function CoursesView(props: Props) {
           {(canEdit || syllabus.length > 0) && (
             <div>
               <SectionHeader title="Syllabus">
-                {canEdit && <ResourceForm kind="syllabus" courseId={course.id} onAdd={onAddResource} />}
+                {canEdit && <ResourceDialog kind="syllabus" courseId={course.id} onAdd={onAddResource} />}
               </SectionHeader>
               {syllabus.length === 0 && <p className="text-sm text-muted-foreground">No syllabus yet.</p>}
               <ResourceList items={syllabus} onDelete={canEdit ? onDeleteResource : undefined} />
@@ -156,7 +155,7 @@ export function CoursesView(props: Props) {
             <div>
               <SectionHeader title="Readings">
                 {canEdit && (
-                  <ResourceForm
+                  <ResourceDialog
                     kind="reading"
                     courseId={course.id}
                     defaultWeek={Math.max(1, ...readings.map((r) => r.week ?? 0))}
@@ -204,26 +203,28 @@ export function NoCourses({ onFindCourse }: { onFindCourse: () => void }) {
   )
 }
 
-function CourseEdit({ course, userId, onSave }: { course: Course; userId: string; onSave: (c: Course) => Promise<string> }) {
+function CourseEdit({ course, userId, onSave }: { course: Course; userId: string; onSave: (c: Course) => Promise<ErrorMessage> }) {
   const [open, setOpen] = useState(false)
-  const [busy, setBusy] = useState(false)
   return (
-    <Dialog open={open} onOpenChange={(o) => !busy && setOpen(o)}>
-      <DialogTrigger render={<Button variant="ghost" size="icon-sm" className="text-muted-foreground" aria-label="Edit course" title="Edit course" />}>
-        <Pencil />
-      </DialogTrigger>
-      <DialogContent>
-        <CourseForm course={course} userId={userId} busy={busy} setBusy={setBusy} onSave={onSave} onSaved={() => setOpen(false)} />
-      </DialogContent>
-    </Dialog>
+    <StayOpenWhileBusy open={open} onOpenChange={setOpen}>
+      {(state) => (
+        <>
+          <DialogTrigger render={<Button variant="ghost" size="icon-sm" className="text-muted-foreground" aria-label="Edit course" title="Edit course" />}>
+            <Pencil />
+          </DialogTrigger>
+          <DialogContent>
+            <CourseForm course={course} userId={userId} {...state} onSave={onSave} onSaved={() => setOpen(false)} />
+          </DialogContent>
+        </>
+      )}
+    </StayOpenWhileBusy>
   )
 }
 
-type CourseFormProps = { course?: Course; userId: string; onSave: (c: Course) => Promise<string>; onSaved: (id: string) => void } & Busy
+type CourseFormProps = { course?: Course; userId: string; onSave: (c: Course) => Promise<ErrorMessage>; onSaved: (id: string) => void } & Busy
 
-/** Dialog content that edits `course`, or creates a new one when there is none. The dialog must not close while `busy`. */
 export function CourseForm({ course, userId, busy, setBusy, onSave, onSaved }: CourseFormProps) {
-  const [error, setError] = useState("")
+  const [error, setError] = useState<ErrorMessage>(null)
 
   async function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault()
@@ -273,17 +274,17 @@ export function CourseForm({ course, userId, busy, setBusy, onSave, onSaved }: C
   )
 }
 
-export function CourseSearch({ enrolled, onEnroll }: { enrolled: Set<string>; onEnroll: (id: string) => Promise<string> }) {
+export function CourseSearch({ enrolled, onEnroll }: { enrolled: Set<string>; onEnroll: (id: string) => Promise<ErrorMessage> }) {
   const [all, setAll] = useState<Course[] | null>(null)
   const [query, setQuery] = useState("")
-  const [error, setError] = useState("")
+  const [error, setError] = useState<ErrorMessage>(null)
   // Ids sent or saved but not yet in `enrolled` (that waits for the reload), so a second click can't insert twice.
   const [adding, setAdding] = useState<string[]>([])
   const results = all?.filter((c) => matchesCourse(c, query.trim()))
 
   async function add(id: string) {
     setAdding((ids) => [...ids, id])
-    setError("")
+    setError(null)
     const err = await onEnroll(id)
     if (!err) return
     setAdding((ids) => ids.filter((x) => x !== id))
@@ -397,14 +398,29 @@ function ResourceList({ items, onDelete }: { items: Resource[]; onDelete?: (r: R
   )
 }
 
-type ResourceFormProps = { kind: Resource["kind"]; courseId: string; defaultWeek?: number; onAdd: (r: Resource, file?: File) => Promise<string> }
+type ResourceFormProps = { kind: Resource["kind"]; courseId: string; defaultWeek?: number; onAdd: (r: Resource, file?: File) => Promise<ErrorMessage> }
 
-/** The + button and the dialog that adds a syllabus or reading. */
-function ResourceForm({ kind, courseId, defaultWeek, onAdd }: ResourceFormProps) {
-  const label = `Add a ${kind}`
+function ResourceDialog(props: ResourceFormProps) {
+  const label = `Add a ${props.kind}`
   const [open, setOpen] = useState(false)
-  const [error, setError] = useState("")
-  const [busy, setBusy] = useState(false)
+  return (
+    <StayOpenWhileBusy open={open} onOpenChange={setOpen}>
+      {(state) => (
+        <>
+          <DialogTrigger render={<Button size="icon-sm" variant="ghost" aria-label={label} title={label} />}>
+            <Plus />
+          </DialogTrigger>
+          <DialogContent>
+            <ResourceForm {...props} {...state} label={label} onSaved={() => setOpen(false)} />
+          </DialogContent>
+        </>
+      )}
+    </StayOpenWhileBusy>
+  )
+}
+
+function ResourceForm({ kind, courseId, defaultWeek, onAdd, label, busy, setBusy, onSaved }: ResourceFormProps & Busy & { label: string; onSaved: () => void }) {
+  const [error, setError] = useState<ErrorMessage>(null)
 
   async function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault()
@@ -414,11 +430,10 @@ function ResourceForm({ kind, courseId, defaultWeek, onAdd }: ResourceFormProps)
     const title = String(f.get("title")).trim()
     const week = kind === "reading" && f.get("week") ? Number(f.get("week")) : undefined
     const base = { id: crypto.randomUUID(), courseId, kind, week }
-    let save: () => Promise<string>
+    let save: () => Promise<ErrorMessage>
     if (file && file.size > 0) {
       if (!isAllowedFile(file.name)) return setError(`Unsupported file type. Allowed: ${UPLOAD_EXTS.join(", ")}`)
       // Bucket's allowed_mime_types enforces this server-side too. Files are served from Supabase's domain, not ours.
-      // shortcut: PDFs are stored as uploaded; sanitize server-side (strip JS/auto-run actions) if creators aren't trusted.
       save = () => onAdd({ ...base, title: title || file.name, url: "", fileName: file.name }, file)
     } else if (link) {
       if (!isSafeUrl(link)) return setError("Links must start with http:// or https://")
@@ -430,58 +445,44 @@ function ResourceForm({ kind, courseId, defaultWeek, onAdd }: ResourceFormProps)
     const err = await save()
     setBusy(false)
     setError(err)
-    if (!err) setOpen(false)
+    if (!err) onSaved()
   }
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(o) => {
-        if (busy) return // an upload is running: closing would hide its error
-        setOpen(o)
-        setError("")
-      }}
-    >
-      <DialogTrigger render={<Button size="icon-sm" variant="ghost" aria-label={label} title={label} />}>
-        <Plus />
-      </DialogTrigger>
-      <DialogContent>
-        <form onSubmit={submit} className="grid grid-cols-1 gap-4">
-          <DialogHeader>
-            <DialogTitle>{label}</DialogTitle>
-          </DialogHeader>
-          <div className={cn("grid gap-3", kind === "reading" && "sm:grid-cols-[1fr_7rem]")}>
-            <div className="grid gap-1.5">
-              <Label htmlFor="res-title">Title</Label>
-              <Input id="res-title" name="title" placeholder="Defaults to the file name or link" />
-            </div>
-            {kind === "reading" && (
-              <div className="grid gap-1.5">
-                <Label htmlFor="res-week">Week</Label>
-                <Input id="res-week" name="week" type="number" min={1} max={52} step={1} defaultValue={defaultWeek} placeholder="None" />
-              </div>
-            )}
+    <form onSubmit={submit} className="grid grid-cols-1 gap-4">
+      <DialogHeader>
+        <DialogTitle>{label}</DialogTitle>
+      </DialogHeader>
+      <div className={cn("grid gap-3", kind === "reading" && "sm:grid-cols-[1fr_7rem]")}>
+        <div className="grid gap-1.5">
+          <Label htmlFor="res-title">Title</Label>
+          <Input id="res-title" name="title" placeholder="Defaults to the file name or link" />
+        </div>
+        {kind === "reading" && (
+          <div className="grid gap-1.5">
+            <Label htmlFor="res-week">Week</Label>
+            <Input id="res-week" name="week" type="number" min={1} max={52} step={1} defaultValue={defaultWeek} placeholder="None" />
           </div>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div className="grid gap-1.5">
-              <Label htmlFor="res-file">Upload a file</Label>
-              <Input id="res-file" name="file" type="file" accept={UPLOAD_EXTS.join(",")} />
-            </div>
-            <div className="grid gap-1.5">
-              <Label htmlFor="res-url">or paste a link</Label>
-              <Input id="res-url" name="url" type="url" placeholder="https://…" />
-            </div>
-          </div>
-          {error && (
-            <p role="alert" className="text-sm text-destructive">
-              {error}
-            </p>
-          )}
-          <Button type="submit" disabled={busy}>
-            {busy ? "Adding…" : "Add"}
-          </Button>
-        </form>
-      </DialogContent>
-    </Dialog>
+        )}
+      </div>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div className="grid gap-1.5">
+          <Label htmlFor="res-file">Upload a file</Label>
+          <Input id="res-file" name="file" type="file" accept={UPLOAD_EXTS.join(",")} />
+        </div>
+        <div className="grid gap-1.5">
+          <Label htmlFor="res-url">or paste a link</Label>
+          <Input id="res-url" name="url" type="url" placeholder="https://…" />
+        </div>
+      </div>
+      {error && (
+        <p role="alert" className="text-sm text-destructive">
+          {error}
+        </p>
+      )}
+      <Button type="submit" disabled={busy}>
+        {busy ? "Adding…" : "Add"}
+      </Button>
+    </form>
   )
 }

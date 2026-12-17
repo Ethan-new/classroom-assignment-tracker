@@ -8,7 +8,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { cn } from "@/lib/utils"
-import { type Assignment, type Course, type Note, etDate, etTime, etTime24, etToISO, formatDay, splitLinks } from "@/lib/tracker"
+import { type Assignment, type Course, type ErrorMessage, type Note, etDate, etTime, etTime24, etToISO, formatDay, splitLinks } from "@/lib/tracker"
 
 export type DialogTarget =
   | { kind: "new"; date: string; courseId?: string } // courseId: preselected in the form
@@ -21,36 +21,46 @@ type Props = {
   courses: Course[]
   readOnly: boolean // the item's course belongs to someone else: view it and track progress, but don't change it
   done: Set<string>
-  // These resolve to an error message, "" on success; the dialog stays open on error so nothing typed is lost.
-  onToggleDone: (id: string) => Promise<string>
+  onToggleDone: (id: string) => Promise<ErrorMessage>
   onClose: () => void
-  onSaveAssignment: (a: Assignment, file?: File, old?: Assignment) => Promise<string> // old: before this edit; undefined = new
-  onSaveNote: (n: Note, isNew: boolean) => Promise<string>
-  onDelete: (kind: "assignment" | "note", item: Assignment | Note) => Promise<string>
+  onSaveAssignment: (a: Assignment, file?: File, old?: Assignment) => Promise<ErrorMessage> // old: before this edit; undefined = new
+  onSaveNote: (n: Note, isNew: boolean) => Promise<ErrorMessage>
+  onDelete: (kind: "assignment" | "note", item: Assignment | Note) => Promise<ErrorMessage>
 }
-// Lives in ItemDialog so it can refuse to close while a save (maybe an upload) runs: closing would hide its error.
 export type Busy = { busy: boolean; setBusy: (busy: boolean) => void }
 
-export function ItemDialog({ open, target, ...props }: Props) {
+type StayOpenProps = { open: boolean; onOpenChange: (open: boolean) => void; children: (state: Busy) => React.ReactNode }
+
+export function StayOpenWhileBusy({ open, onOpenChange, children }: StayOpenProps) {
   const [busy, setBusy] = useState(false)
   return (
-    <Dialog open={open} onOpenChange={(o) => !o && !busy && props.onClose()}>
-      {/* Not autoFocus: it runs before the dialog notes where focus was, so closing couldn't return it there. */}
-      <DialogContent initialFocus={() => document.getElementById(target?.kind === "note" ? "text" : "title")}>
-        {target &&
-          (props.readOnly && target.kind !== "new" ? (
-            <ItemDetails key={target.item.id} target={target} busy={busy} setBusy={setBusy} {...props} />
-          ) : (
-            <ItemForm key={JSON.stringify(target)} target={target} busy={busy} setBusy={setBusy} {...props} />
-          ))}
-      </DialogContent>
+    <Dialog open={open} onOpenChange={(o) => !busy && onOpenChange(o)}>
+      {children({ busy, setBusy })}
     </Dialog>
+  )
+}
+
+export function ItemDialog({ open, target, ...props }: Props) {
+  return (
+    <StayOpenWhileBusy open={open} onOpenChange={(o) => !o && props.onClose()}>
+      {(state) => (
+        // Not autoFocus: it runs before the dialog notes where focus was, so closing couldn't return it there.
+        <DialogContent initialFocus={() => document.getElementById(target?.kind === "note" ? "text" : "title")}>
+          {target &&
+            (props.readOnly && target.kind !== "new" ? (
+              <ItemDetails key={target.item.id} target={target} {...state} {...props} />
+            ) : (
+              <ItemForm key={JSON.stringify(target)} target={target} {...state} {...props} />
+            ))}
+        </DialogContent>
+      )}
+    </StayOpenWhileBusy>
   )
 }
 
 /** What students see: the item as text, with their own done mark. */
 function ItemDetails({ target, courses, done, busy, setBusy, onToggleDone }: Omit<Props, "open"> & Busy & { target: Exclude<DialogTarget, { kind: "new" }> }) {
-  const [error, setError] = useState("")
+  const [error, setError] = useState<ErrorMessage>(null)
   const a = target.kind === "assignment" ? target.item : undefined
   const course = courses.find((c) => c.id === target.item.courseId)
   const text = target.kind === "assignment" ? target.item.description : target.item.text
@@ -112,10 +122,10 @@ function ItemForm({ target, courses, done, busy, setBusy, onToggleDone, onClose,
   const date = target.kind === "new" ? target.date : a ? etDate(a.due) : n!.date
   const editing = target.kind !== "new"
   const isNote = type === "note" // the other type's fields stay in the form, hidden and disabled, so switching loses nothing typed
-  const [error, setError] = useState("")
+  const [error, setError] = useState<ErrorMessage>(null)
   const [keepFile, setKeepFile] = useState(Boolean(a?.storagePath)) // false once its PDF is removed; applied on Save
 
-  async function act(op: () => Promise<string>, close: boolean) {
+  async function act(op: () => Promise<ErrorMessage>, close: boolean) {
     setBusy(true)
     const err = await op()
     setBusy(false)

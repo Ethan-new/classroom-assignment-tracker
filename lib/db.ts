@@ -7,9 +7,7 @@ if (!url || !key) throw new Error("Set NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_
 export const supabase = createClient(url, key)
 
 const BUCKET = "resources"
-// shortcut: file links are signed when data loads and expire after this. Tracker reloads an old tab when the user returns to
-// it, but one kept in view longer needs a manual reload. Upgrade: sign on click.
-const SIGNED_URL_SECONDS = 60 * 60
+export const SIGNED_URL_SECONDS = 60 * 60
 
 /** The bucket is private: swap each stored path for a signed URL. Storage RLS limits it to files the user can see. */
 async function signedUrls(paths: string[]) {
@@ -132,8 +130,10 @@ export const setDone = (assignmentId: string, done: boolean) =>
 export const addCourse = (c: Course) =>
   supabase.from("courses").insert({ id: c.id, name: c.name, code: c.code, instructor: c.instructor ?? null, term: c.term ?? null })
 
+export const FOREIGN_KEY_VIOLATION = "23503"
+export const RLS_VIOLATION = "42501"
 // RLS makes a forbidden update a silent no-op, and updating a deleted row changes nothing: report both as an RLS violation.
-const NOTHING_SAVED = { code: "42501", message: "Nothing was saved." }
+const NOTHING_SAVED = { code: RLS_VIOLATION, message: "Nothing was saved." }
 
 export async function updateCourse(c: Course) {
   const { data, error } = await supabase
@@ -145,19 +145,19 @@ export async function updateCourse(c: Course) {
   return { error: data.length ? null : NOTHING_SAVED }
 }
 
-/** Deletes the course's files first, so a failure leaves nothing public that the user thinks is gone. */
 export async function deleteCourse(id: string, resources: Resource[]) {
   // The UI blocks this too, but its data may be old, and the delete would cascade to assignments and students' done marks.
   const { count, error } = await supabase.from("assignments").select("id", { count: "exact", head: true }).eq("course_id", id)
   if (error) return { error }
   if (count !== 0) return { error: { message: "This course still has assignments. Reload to see them, then delete them first." } }
-  const files = await removeFiles(resources)
-  if (files.error) return files
-  return deleteById("courses", id)
+  return deleteById("courses", id, resources)
 }
 
 // RLS turns a forbidden delete into a silent no-op (0 rows, no error), e.g. a creator removed mid-session.
-async function deleteById(table: "courses" | "assignments" | "notes" | "resources", id: string) {
+async function deleteById(table: "courses" | "assignments" | "notes" | "resources", id: string, files: { storagePath?: string }[]) {
+  // Files first: once the row is gone nothing records their paths, so a failed file delete couldn't be retried.
+  const removed = await removeFiles(files)
+  if (removed.error) return removed
   const { data, error } = await supabase.from(table).delete().eq("id", id).select("id")
   if (error) return { error }
   return { error: data.length ? null : { message: "Nothing was deleted: you may no longer have permission, or it's already gone. Reload to see the latest." } }
@@ -192,8 +192,7 @@ export async function saveAssignment(ownerId: string, a: Assignment, file?: File
   if (old?.storagePath && old.storagePath !== a.storagePath) await removeFiles([old])
   const storagePath = opt(data.storage_path as string | null) // another tab's file, if it changed there and not here
   if (storagePath !== old?.storagePath) {
-    // A failed signing only leaves a dead link until the next reload.
-    const fileUrl = storagePath && (await supabase.storage.from(BUCKET).createSignedUrl(storagePath, SIGNED_URL_SECONDS)).data?.signedUrl
+    const fileUrl = storagePath && (await signedUrls([storagePath])).get(storagePath)
     a = { ...a, fileName: opt(data.file_name as string | null), storagePath, fileUrl }
   }
   return { error: null, assignment: a }
@@ -208,11 +207,8 @@ export async function saveNote(n: Note, isNew: boolean) {
   return { error: data.length ? null : NOTHING_SAVED }
 }
 
-/** Deletes an assignment's file first, then the row; see deleteCourse. */
 export async function deleteItem(kind: "assignment" | "note", item: { id: string; storagePath?: string }) {
-  const files = await removeFiles([item])
-  if (files.error) return files
-  return deleteById(`${kind}s` as const, item.id)
+  return deleteById(`${kind}s` as const, item.id, [item])
 }
 
 /** Uploads the file (if any) under the creator's folder, then saves the row. Returns the saved resource. */
@@ -237,10 +233,7 @@ export async function addResource(ownerId: string, r: Resource, file?: File) {
     week: r.week ?? null,
   })
   if (error && r.storagePath) await supabase.storage.from(BUCKET).remove([r.storagePath]) // don't leave an orphaned file
-  if (!error && r.storagePath) {
-    const s = await supabase.storage.from(BUCKET).createSignedUrl(r.storagePath, SIGNED_URL_SECONDS)
-    if (s.data) r = { ...r, url: s.data.signedUrl } // a failed signing only leaves a dead link until the next reload
-  }
+  if (!error && r.storagePath) r = { ...r, url: (await signedUrls([r.storagePath])).get(r.storagePath) ?? r.url }
   return { error, resource: r }
 }
 
@@ -249,9 +242,6 @@ const removeFiles = async (rs: { storagePath?: string }[]) => {
   return paths.length ? supabase.storage.from(BUCKET).remove(paths) : { error: null }
 }
 
-/** Deletes the file first, then the row; see deleteCourse. */
 export async function deleteResource(r: Resource) {
-  const files = await removeFiles([r])
-  if (files.error) return files
-  return deleteById("resources", r.id)
+  return deleteById("resources", r.id, [r])
 }
