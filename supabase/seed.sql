@@ -39,11 +39,10 @@ select '33333333-3333-3333-3333-333333333333', id from public.courses where id i
   'c0000000-0000-0000-0000-000000000001', 'c0000000-0000-0000-0000-000000000002',
   'c0000000-0000-0000-0000-000000000004', 'c0000000-0000-0000-0000-000000000006');
 
--- ~8 assignments per course, due between 45 days ago and 60 days ahead, at 23:59 local-ish.
 insert into public.assignments (course_id, title, due, description)
 select c.id,
   (array['Lab', 'Quiz', 'Problem Set', 'Reading Response', 'Project Milestone', 'Midterm', 'Essay', 'Tutorial'])[1 + (n - 1) % 8] || ' ' || n,
-  date_trunc('day', now()) + make_interval(days => -45 + (random() * 105)::int) + interval '23 hours 59 minutes',
+  (date_trunc('day', now() at time zone 'America/New_York') + make_interval(days => -45 + (random() * 105)::int) + interval '23 hours 59 minutes') at time zone 'America/New_York',
   case when random() < 0.6 then 'Submit on eClass. ' || (array['Show all work.', 'Groups of 2 allowed.', 'Late penalty 10%/day.', 'Covers chapters 1-4.'])[1 + (random() * 3)::int] end
 from public.courses c, generate_series(1, 8) n;
 
@@ -58,7 +57,6 @@ select c.id, current_date + (random() * 60 - 30)::int,
   (array['No class: reading week.', 'Office hours moved to Thursday.', 'Bring a laptop to lecture.', 'Guest lecture today.', 'Review session before the midterm.'])[1 + (random() * 4)::int]
 from public.courses c, generate_series(1, 3);
 
--- Student marked most past-due assignments done.
 insert into public.progress (user_id, assignment_id)
 select '33333333-3333-3333-3333-333333333333', a.id
 from public.assignments a join public.enrollments e on e.course_id = a.course_id

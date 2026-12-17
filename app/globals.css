@@ -133,7 +133,6 @@ body {
   }
 }
 
-/* Content easing in when it first shows: a tab, a month, a course, an error. */
 @utility appear {
   @apply animate-in fade-in-0 slide-in-from-bottom-1 duration-200 ease-out;
 }

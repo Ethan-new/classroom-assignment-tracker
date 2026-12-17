@@ -25,7 +25,7 @@ export function UpcomingList({ today, now, assignments, done, hideDone, courseOf
   const open = (a: Assignment) => !done.has(a.id) || ticked.includes(a.id)
   const overdue = sorted.filter((a) => a.due < now && open(a))
   const upcoming = sorted.filter((a) => a.due >= now && (!hideDone || open(a)))
-  const days = [...new Set(upcoming.map((a) => etDate(a.due)))] // in order: upcoming is sorted
+  const days = [...new Set(upcoming.map((a) => etDate(a.due)))]
 
   const row = (a: Assignment, showDate = false) => {
     const course = courseOf(a.courseId)
@@ -43,7 +43,6 @@ export function UpcomingList({ today, now, assignments, done, hideDone, courseOf
             className="block size-4 cursor-pointer accent-primary"
           />
         </label>
-        {/* phones: the title gets its own line, with course and time below */}
         <button
           type="button"
           onClick={() => onEditAssignment(a)}

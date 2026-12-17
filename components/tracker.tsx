@@ -7,19 +7,19 @@ import { ChevronLeft, ChevronRight, CircleUser } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent } from "@/components/ui/dialog"
 import { FilterMenu, menuItem, menuPopup, NO_FILTER } from "@/components/filter-menu"
-import { ItemDialog, type DialogTarget } from "@/components/item-dialog"
+import { ItemDialog, StayOpenWhileBusy, type DialogTarget } from "@/components/item-dialog"
 import { CourseForm, CourseSearch, CoursesView, NoCourses } from "@/components/courses-view"
 import { MonthCalendar } from "@/components/month-calendar"
 import { UpcomingList } from "@/components/upcoming-list"
 import { AccountForm, NewPassword, Welcome } from "@/components/welcome"
 import * as db from "@/lib/db"
-import { type Assignment, type Note, courseColors, formatDay, todayET } from "@/lib/tracker"
+import { type Assignment, type ErrorMessage, type Note, courseColors, formatDay, todayET } from "@/lib/tracker"
 import { cn } from "@/lib/utils"
 
 type Me = { id: string; label: string }
 type Data = Awaited<ReturnType<typeof db.loadAll>>
 const EMPTY: Data = { courses: [], assignments: [], notes: [], resources: [], done: new Set(), isCreator: false }
-const STALE_MS = 30 * 60_000 // must stay under the signed file links' lifetime in lib/db.ts
+const STALE_MS = (db.SIGNED_URL_SECONDS * 1000) / 2
 type Result = { error: { message: string; code?: string } | null }
 
 const VIEWS = [
@@ -39,7 +39,6 @@ function savedRecovering() {
   }
 }
 
-/** The tab named in the URL hash, so a reload keeps it. Otherwise the calendar, or the list on phones, where it reads better. */
 function initialView(): View {
   if (typeof window === "undefined") return "calendar"
   const fromUrl = VIEWS.find(([v]) => `#${v}` === window.location.hash)?.[0]
@@ -63,19 +62,18 @@ export function Tracker() {
   const pathname = usePathname()
   const [me, setMe] = useState<Me | null>() // undefined while the session is being read
   const [data, setData] = useState<Data>(EMPTY)
-  const [recovering, setRecovering] = useState(savedRecovering) // signed in with an emailed code, but still has to choose a password
-  const [loadedAt, setLoadedAt] = useState(0) // 0 until this user's first load succeeds
+  const [recovering, setRecovering] = useState(savedRecovering)
+  const [loadedAt, setLoadedAt] = useState(0)
   const [reloads, setReloads] = useState(0)
-  const [error, setError] = useState("")
+  const [error, setError] = useState<ErrorMessage>(null)
   const [view, setView] = useState(initialView)
   const [cursor, setCursor] = useState(thisMonth)
-  const [filter, setFilter] = useState(NO_FILTER) // shared by the calendar and upcoming views
+  const [filter, setFilter] = useState(NO_FILTER)
   const [target, setTarget] = useState<DialogTarget | null>(null)
   const [itemOpen, setItemOpen] = useState(false)
   const [courseId, setCourseId] = useState<string>() // selected in the Courses tab
   const [picking, setPicking] = useState(false) // the add-course dialog
   const [creating, setCreating] = useState(false) // the create-course dialog, opened from that one
-  const [creatingBusy, setCreatingBusy] = useState(false)
 
   const markRecovering = (on: boolean) => {
     setRecovering(on)
@@ -103,7 +101,6 @@ export function Tracker() {
   }, [me])
 
   const userId = me?.id
-  // Not a router redirect: that would remount Tracker and lose `recovering`.
   useEffect(() => {
     if (!userId || pathname === "/") return
     window.history.replaceState(null, "", "/")
@@ -115,10 +112,10 @@ export function Tracker() {
     if (!userId) {
       setData(EMPTY)
       setLoadedAt(0)
-      setError("")
+      setError(null)
       return
     }
-    let stale = false // a slower load for a previous user must not overwrite this one
+    let stale = false
     db.loadAll(userId)
       .then((d) => {
         if (stale) return
@@ -131,30 +128,28 @@ export function Tracker() {
     }
   }, [userId, reloads])
 
-  // Coming back to an old tab: fetch fresh data, and new file links before the old ones expire. Also retries a failed first load, but not one still running.
   useEffect(() => {
     const refresh = () => {
-      if (document.visibilityState !== "visible" || (loadedAt ? Date.now() - loadedAt < STALE_MS : !error)) return
-      setError("") // a previous refresh may have failed while offline
+      const stale = loadedAt > 0 && Date.now() - loadedAt >= STALE_MS
+      const firstLoadFailed = !loadedAt && error !== null
+      if (document.visibilityState !== "visible" || !(stale || firstLoadFailed)) return
+      setError(null)
       setReloads((n) => n + 1)
     }
     document.addEventListener("visibilitychange", refresh)
     return () => document.removeEventListener("visibilitychange", refresh)
   }, [loadedAt, error])
 
-  // Apply a local change only once the database accepted it. Returns the error message, "" on success.
-  async function save<R extends Result>(op: PromiseLike<R>, apply: (res: R) => void) {
+  async function save<R extends Result>(op: PromiseLike<R>, apply: (res: R) => void): Promise<ErrorMessage> {
     const res = await op
-    if (res.error?.code === "23503" || res.error?.code === "42501") {
-      // FK or RLS violation: the course or assignment was deleted, or the user lost creator access, after this page loaded
+    if (res.error?.code === db.FOREIGN_KEY_VIOLATION || res.error?.code === db.RLS_VIOLATION) {
       setReloads((n) => n + 1)
       return "That was just deleted, or you no longer have access to it. Your view has been refreshed."
     }
     if (res.error) return res.error.message
     apply(res)
-    return ""
+    return null
   }
-  // Same, for changes made outside the dialog: the error shows above the page.
   async function run<R extends Result>(op: PromiseLike<R>, apply: (res: R) => void) {
     setError(await save(op, apply))
   }
@@ -176,7 +171,7 @@ export function Tracker() {
   if (me === null) return <AccountForm signup={pathname === "/signup"} onPasswordNotSaved={() => markRecovering(true)} />
   if (recovering) return <NewPassword />
 
-  const canCreate = data.isCreator // only accounts the owner added to `creators`
+  const canCreate = data.isCreator
 
   const shiftMonth = (n: number) => {
     const d = new Date(Date.UTC(cursor.year, cursor.month + n, 1))
@@ -206,14 +201,12 @@ export function Tracker() {
   const editNote = (item: Note) => openItem({ kind: "note", item })
   // Owning a course isn't enough: a creator removed from `creators` loses write access, so they get read-only views.
   const owned = canCreate ? data.courses.filter((c) => c.ownerId === me.id) : []
-  // Users see every course they enrolled in, but change only the ones they own.
   const readOnly = target !== null && target.kind !== "new" && !owned.some((c) => c.id === target.item.courseId)
 
   return (
     <main className="mx-auto flex min-h-screen max-w-6xl flex-col gap-4 px-3 py-6 sm:px-6">
       <header className="flex flex-wrap items-center gap-3">
         <h1 className="mr-auto font-semibold tracking-tight">I Hate eClass</h1>
-        {/* phones: the tabs drop to a full-width second row */}
         <nav aria-label="Views" className="order-last flex w-full sm:order-none sm:w-auto">
           {VIEWS.map(([v, label]) => (
             <Button
@@ -269,7 +262,7 @@ export function Tracker() {
           assignments={data.assignments}
           done={data.done}
           userId={me.id}
-          canCreate={canCreate}
+          owned={owned}
           onUpdateCourse={(c) => save(db.updateCourse(c), () => setData((d) => ({ ...d, courses: upsert(d.courses, c) })))}
           onDeleteCourse={(id) =>
             run(db.deleteCourse(id, data.resources.filter((r) => r.courseId === id)), () => setData((d) => dropCourse(d, id)))
@@ -362,21 +355,22 @@ export function Tracker() {
         </DialogContent>
       </Dialog>
 
-      <Dialog open={creating} onOpenChange={(o) => !creatingBusy && setCreating(o)}>
-        <DialogContent>
-          <CourseForm
-            userId={me.id}
-            busy={creatingBusy}
-            setBusy={setCreatingBusy}
-            // The database trigger enrolls the creator in their new course.
-            onSave={(c) => save(db.addCourse(c), () => setData((d) => ({ ...d, courses: [...d.courses, c] })))}
-            onSaved={(id) => {
-              setCourseId(id)
-              setCreating(false)
-            }}
-          />
-        </DialogContent>
-      </Dialog>
+      <StayOpenWhileBusy open={creating} onOpenChange={setCreating}>
+        {(state) => (
+          <DialogContent>
+            <CourseForm
+              userId={me.id}
+              {...state}
+              // The database trigger enrolls the creator in their new course.
+              onSave={(c) => save(db.addCourse(c), () => setData((d) => ({ ...d, courses: [...d.courses, c] })))}
+              onSaved={(id) => {
+                setCourseId(id)
+                setCreating(false)
+              }}
+            />
+          </DialogContent>
+        )}
+      </StayOpenWhileBusy>
 
       <ItemDialog
         open={itemOpen}

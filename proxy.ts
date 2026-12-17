@@ -1,4 +1,5 @@
 import { type NextRequest, NextResponse } from "next/server"
+import { NONCE_HEADER } from "@/lib/utils"
 
 /** Sends the Content-Security-Policy. The nonce is new for each request, and vinext adds it to its own scripts. */
 export function proxy(request: NextRequest) {
@@ -20,7 +21,7 @@ export function proxy(request: NextRequest) {
   ].join("; ")
 
   const headers = new Headers(request.headers)
-  headers.set("x-nonce", nonce) // for the inline script in app/layout.tsx
+  headers.set(NONCE_HEADER, nonce)
   const response = NextResponse.next({ request: { headers } })
   response.headers.set("Content-Security-Policy", csp)
   return response

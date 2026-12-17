@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import "./globals.css";
 import { Geist } from "next/font/google";
 import { headers } from "next/headers";
-import { cn } from "@/lib/utils";
+import { cn, NONCE_HEADER } from "@/lib/utils";
 
 const geist = Geist({subsets:['latin'],variable:'--font-sans'});
 
@@ -24,7 +24,7 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
     // suppressHydrationWarning: the script adds an attribute to <html> before React starts
     <html lang="en" className={cn("font-sans", geist.variable)} suppressHydrationWarning>
       <head>
-        <script nonce={(await headers()).get("x-nonce") ?? undefined} dangerouslySetInnerHTML={{ __html: MARK_SESSION }} />
+        <script nonce={(await headers()).get(NONCE_HEADER) ?? undefined} dangerouslySetInnerHTML={{ __html: MARK_SESSION }} />
       </head>
       <body>{children}</body>
     </html>

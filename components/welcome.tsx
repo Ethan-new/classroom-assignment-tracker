@@ -40,12 +40,11 @@ const FormError = ({ children }: { children: string }) =>
 const authError = (e: { code?: string; message: string }) =>
   e.code === "captcha_failed" ? "We couldn't check that you're not a bot. Turn off any ad blocker for this site, then try again." : e.message
 
-/** `onPasswordNotSaved`: the sign-up code was accepted but the user's password wasn't stored, so they must choose one again. */
 export function AccountForm({ signup, onPasswordNotSaved }: { signup: boolean; onPasswordNotSaved: () => void }) {
   const [error, setError] = useState("")
   const [notice, setNotice] = useState("")
   const [busy, setBusy] = useState(false)
-  const [pending, setPending] = useState<Pending | null>(null) // set once a code was requested
+  const [pending, setPending] = useState<Pending | null>(null)
   const checkBox = useRef<HTMLDivElement>(null)
   useEffect(() => void loadTurnstile(), [])
 
@@ -208,7 +207,6 @@ export function AccountForm({ signup, onPasswordNotSaved }: { signup: boolean; o
   )
 }
 
-// The landing page's preview: the app's own views with made-up, fixed data, so it can't drift from the real thing.
 const SAMPLE_COURSES = [
   { id: "bio", code: "BIOL 1000", name: "Biology I" },
   { id: "psy", code: "PSYC 1010", name: "Introduction to Psychology" },
@@ -287,7 +285,6 @@ export function NewPassword() {
     setError(error?.message ?? "")
   }
 
-  // The logo isn't a link here: leaving would skip choosing the password.
   return (
     <AuthPage title="Choose a new password" subtitle="You'll use it the next time you sign in.">
       <form onSubmit={submit} className="flex flex-col gap-3">
