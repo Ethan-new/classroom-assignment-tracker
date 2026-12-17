@@ -52,8 +52,6 @@ const toCourse = (x: CourseRow, names: Map<string, string | undefined>): Course 
   creator: names.get(x.owner_id),
 })
 
-/** The user's enrolled courses with their assignments, resources and notes, the assignments they marked done, and
- * whether the owner approved them to create courses. */
 export async function loadAll(userId: string) {
   // Done marks ride along with their assignments: a separate top-level progress query would hit the 1000-row cap.
   const [e, names] = await Promise.all([
@@ -107,7 +105,6 @@ export async function loadAll(userId: string) {
   }
 }
 
-/** Every course, any creator's, for the add-course picker to filter client-side. */
 // shortcut: loads all courses (PostgREST caps at 1000 rows); see KNOWN-LIMITS.md for when and how to switch to server-side search.
 export async function listCourses() {
   const [c, names] = await Promise.all([
@@ -185,7 +182,7 @@ export async function saveAssignment(ownerId: string, a: Assignment, file?: File
     .select("file_name, storage_path")
     .maybeSingle()
   if (error || !data) {
-    if (file) await removeFiles([a]) // don't leave an orphaned file
+    if (file) await removeFiles([a])
     return { error: error ?? NOTHING_SAVED, assignment: a }
   }
   // If this fails, the old file stays in storage but students can't read it: no assignment names it any more.
@@ -211,7 +208,6 @@ export async function deleteItem(kind: "assignment" | "note", item: { id: string
   return deleteById(`${kind}s` as const, item.id, [item])
 }
 
-/** Uploads the file (if any) under the creator's folder, then saves the row. Returns the saved resource. */
 export async function addResource(ownerId: string, r: Resource, file?: File) {
   if (file) {
     // Some browsers don't know .md and send no type, which the bucket rejects.
@@ -232,7 +228,7 @@ export async function addResource(ownerId: string, r: Resource, file?: File) {
     storage_path: r.storagePath ?? null,
     week: r.week ?? null,
   })
-  if (error && r.storagePath) await supabase.storage.from(BUCKET).remove([r.storagePath]) // don't leave an orphaned file
+  if (error && r.storagePath) await supabase.storage.from(BUCKET).remove([r.storagePath])
   if (!error && r.storagePath) r = { ...r, url: (await signedUrls([r.storagePath])).get(r.storagePath) ?? r.url }
   return { error, resource: r }
 }

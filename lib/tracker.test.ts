@@ -1,22 +1,18 @@
-// Run: node lib/tracker.test.ts
 import assert from "node:assert/strict"
 import { readdirSync, readFileSync } from "node:fs"
 import { courseColors, groupByWeek, etDate, etTime24, etToISO, isAllowedFile, isSafeUrl, matchesCourse, monthGrid, shortTime, splitLinks, UPLOAD_EXTS } from "./tracker.ts"
 
-// EST (UTC-5) in winter, EDT (UTC-4) in summer
 assert.equal(etToISO("2026-01-15", "09:00"), "2026-01-15T14:00:00.000Z")
 assert.equal(etToISO("2026-07-15", "09:00"), "2026-07-15T13:00:00.000Z")
 // both sides of the March DST switch
 assert.equal(etToISO("2026-03-08", "01:00"), "2026-03-08T06:00:00.000Z")
 assert.equal(etToISO("2026-03-08", "12:00"), "2026-03-08T16:00:00.000Z")
 
-// 11:59 PM ET is the next day in UTC but must stay on its ET day
 const late = etToISO("2026-12-10", "23:59")
 assert.equal(late.slice(0, 10), "2026-12-11")
 assert.equal(etDate(late), "2026-12-10")
 assert.equal(etTime24(late), "23:59")
 
-// Dec 2026 starts on a Tuesday; grid is full Sun–Sat weeks
 const dec = monthGrid(2026, 11)
 assert.equal(dec[0][0], "2026-11-29")
 assert.equal(dec[0][2], "2026-12-01")
@@ -24,12 +20,10 @@ assert.ok(dec.every((w) => w.length === 7))
 assert.ok(dec.flat().includes("2026-12-31"))
 assert.ok(!dec.at(-1)!.every((d) => d > "2026-12-31"))
 
-// leap February
 assert.ok(monthGrid(2028, 1).flat().includes("2028-02-29"))
 // Feb 2026 starts Sunday and is exactly 4 weeks
 assert.equal(monthGrid(2026, 1).length, 4)
 
-// 8 courses get 8 different colors, a 9th still gets one, and the first course keeps its color as others are added
 const nine = Array.from({ length: 9 }, (_, i) => ({ id: String(i), code: `MATH 10${i % 3}` }))
 assert.equal(new Set(courseColors(nine.slice(0, 8)).values()).size, 8)
 assert.ok(courseColors(nine).get("8"))
@@ -78,7 +72,6 @@ const bucketTypes = [...sql.matchAll(/allowed_mime_types[^;]*?array\[([^\]]*)\]/
 assert.deepEqual([...new Set(UPLOAD_EXTS.map((ext) => MIME[ext]))].sort(), bucketTypes.sort(), "UPLOAD_EXTS and the bucket's allowed_mime_types must match")
 console.log("upload types ok")
 
-// course filter: code without the space, name, instructor; empty query matches all
 const engl = { id: "1", name: "Intro to Writing", code: "ENGL 201", instructor: "Dr. Lee", ownerId: "u" }
 assert.ok(matchesCourse(engl, "engl201"))
 assert.ok(matchesCourse(engl, "writing"))

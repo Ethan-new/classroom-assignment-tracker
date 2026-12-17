@@ -17,11 +17,11 @@ const pdf = (name: string) => new File([`%PDF-1.4 ${name}`], name, { type: "appl
 const exists = async (path: string) => !(await supabase.storage.from("resources").download(path)).error
 const id = crypto.randomUUID()
 const noteId = crypto.randomUUID()
-let path: string | undefined // the current file, for cleanup
+let path: string | undefined
 try {
   const created = await saveAssignment(me, { id, courseId: course.id, title: "Essay", due: "2026-12-10T12:00:00.000Z" }, pdf("one.pdf"))
   assert.ifError(created.error)
-  const stale = created.assignment // what a second tab still shows
+  const stale = created.assignment
   path = stale.storagePath
 
   const replaced = await saveAssignment(me, stale, pdf("two.pdf"), stale)

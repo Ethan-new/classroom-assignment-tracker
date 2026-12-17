@@ -8,7 +8,7 @@ export const menuPopup =
   "origin-(--transform-origin) rounded-lg bg-popover p-1 text-sm text-popover-foreground shadow-md ring-1 ring-foreground/10 duration-150 outline-none data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95"
 export const menuItem = "cursor-pointer rounded-md px-2 py-1.5 outline-none data-highlighted:bg-muted"
 
-export type Filter = { courseIds: string[]; hideDone: boolean } // no courseIds = every course
+export type Filter = { courseIds: string[]; hideDone: boolean }
 export const NO_FILTER: Filter = { courseIds: [], hideDone: false }
 
 type Props = { courses: Course[]; courseOf: (id: string) => CourseLabel; filter: Filter; onChange: (f: Filter) => void }
@@ -38,7 +38,6 @@ export function FilterMenu({ courses, courseOf, filter, onChange }: Props) {
                     <span className={cn("size-1.5 shrink-0 rounded-full", courseOf(c.id).color)} />
                     <span className="truncate">{c.name}</span>
                   </span>
-                  {/* sections can share a code and name, so show what tells them apart */}
                   <span className="block truncate pl-3.5 text-xs text-muted-foreground">{[c.code, c.term, c.instructor].filter(Boolean).join(" · ")}</span>
                 </CheckItem>
               ))}

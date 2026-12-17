@@ -39,7 +39,6 @@ function savedRecovering() {
   }
 }
 
-/** The tab named in the URL hash, so a reload keeps it. Otherwise the calendar, or the list on phones, where it reads better. */
 function initialView(): View {
   if (typeof window === "undefined") return "calendar"
   const fromUrl = VIEWS.find(([v]) => `#${v}` === window.location.hash)?.[0]
@@ -63,13 +62,13 @@ export function Tracker() {
   const pathname = usePathname()
   const [me, setMe] = useState<Me | null>() // undefined while the session is being read
   const [data, setData] = useState<Data>(EMPTY)
-  const [recovering, setRecovering] = useState(savedRecovering) // signed in with an emailed code, but still has to choose a password
-  const [loadedAt, setLoadedAt] = useState(0) // 0 until this user's first load succeeds
+  const [recovering, setRecovering] = useState(savedRecovering)
+  const [loadedAt, setLoadedAt] = useState(0)
   const [reloads, setReloads] = useState(0)
   const [error, setError] = useState<ErrorMessage>(null)
   const [view, setView] = useState(initialView)
   const [cursor, setCursor] = useState(thisMonth)
-  const [filter, setFilter] = useState(NO_FILTER) // shared by the calendar and upcoming views
+  const [filter, setFilter] = useState(NO_FILTER)
   const [target, setTarget] = useState<DialogTarget | null>(null)
   const [itemOpen, setItemOpen] = useState(false)
   const [courseId, setCourseId] = useState<string>() // selected in the Courses tab
@@ -102,7 +101,6 @@ export function Tracker() {
   }, [me])
 
   const userId = me?.id
-  // Not a router redirect: that would remount Tracker and lose `recovering`.
   useEffect(() => {
     if (!userId || pathname === "/") return
     window.history.replaceState(null, "", "/")
@@ -117,7 +115,7 @@ export function Tracker() {
       setError(null)
       return
     }
-    let stale = false // a slower load for a previous user must not overwrite this one
+    let stale = false
     db.loadAll(userId)
       .then((d) => {
         if (stale) return
@@ -135,7 +133,7 @@ export function Tracker() {
       const stale = loadedAt > 0 && Date.now() - loadedAt >= STALE_MS
       const firstLoadFailed = !loadedAt && error !== null
       if (document.visibilityState !== "visible" || !(stale || firstLoadFailed)) return
-      setError(null) // a previous refresh may have failed while offline
+      setError(null)
       setReloads((n) => n + 1)
     }
     document.addEventListener("visibilitychange", refresh)
@@ -203,14 +201,12 @@ export function Tracker() {
   const editNote = (item: Note) => openItem({ kind: "note", item })
   // Owning a course isn't enough: a creator removed from `creators` loses write access, so they get read-only views.
   const owned = canCreate ? data.courses.filter((c) => c.ownerId === me.id) : []
-  // Users see every course they enrolled in, but change only the ones they own.
   const readOnly = target !== null && target.kind !== "new" && !owned.some((c) => c.id === target.item.courseId)
 
   return (
     <main className="mx-auto flex min-h-screen max-w-6xl flex-col gap-4 px-3 py-6 sm:px-6">
       <header className="flex flex-wrap items-center gap-3">
         <h1 className="mr-auto font-semibold tracking-tight">I Hate eClass</h1>
-        {/* phones: the tabs drop to a full-width second row */}
         <nav aria-label="Views" className="order-last flex w-full sm:order-none sm:w-auto">
           {VIEWS.map(([v, label]) => (
             <Button

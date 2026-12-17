@@ -13,7 +13,7 @@ type Props = {
   notes: Note[]
   done: Set<string>
   courseOf: (id: string) => CourseLabel
-  onAdd?: (date: string) => void // undefined = read-only
+  onAdd?: (date: string) => void
   onEditAssignment: (a: Assignment) => void
   onEditNote: (n: Note) => void
 }

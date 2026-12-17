@@ -16,7 +16,6 @@ insert into auth.users (id, email) values
 insert into public.creators (user_id) values ('11111111-1111-1111-1111-111111111111'), ('33333333-3333-3333-3333-333333333333'),
   ('55555555-5555-5555-5555-555555555555');
 
--- Sign-up: institution comes from the email domain; unknown domains and anonymous users are rejected
 select is((select institution from public.members where user_id = '22222222-2222-2222-2222-222222222222'), 'yorku', 'my.yorku.ca student is assigned yorku');
 select throws_ok($$ insert into auth.users (id, email) values (gen_random_uuid(), 'someone@gmail.com') $$, '42501', null,
   'non-YorkU email cannot sign up');
@@ -25,7 +24,6 @@ select throws_ok($$ insert into auth.users (id, is_anonymous) values (gen_random
 select throws_ok($$ insert into auth.users (id, email) values (gen_random_uuid(), '"a@yorku.ca@"@evil.com') $$, '42501', null,
   'a yorku.ca in the local part does not count as a YorkU email');
 
--- The institution is set once, so the email it came from must not change
 select throws_ok($$ update auth.users set email = 'student@evil.com' where id = '22222222-2222-2222-2222-222222222222' $$, '42501', null,
   'an email cannot be changed');
 with u as (update auth.users set email_change = 'student@evil.com', email_change_sent_at = now() where id = '22222222-2222-2222-2222-222222222222' returning *)
@@ -33,7 +31,6 @@ with u as (update auth.users set email_change = 'student@evil.com', email_change
 select lives_ok($$ update auth.users set email_confirmed_at = now(), email_change = '', encrypted_password = 'x' where id = '22222222-2222-2222-2222-222222222222' $$,
   'other account updates still work');
 
--- Approved creator
 set local role authenticated;
 set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","role":"authenticated"}';
 select lives_ok($$ insert into public.courses (id, name, code) values ('aaaaaaaa-0000-0000-0000-000000000000', 'Writing', 'ENGL 201') $$,
@@ -56,7 +53,6 @@ select lives_ok($$ insert into storage.objects (bucket_id, name) values ('resour
   'creator uploads an assignment PDF, and one that nothing refers to');
 with u as (update public.assignments set file_name = 'a.pdf', storage_path = '11111111-1111-1111-1111-111111111111/a.pdf' returning 1) select is(count(*)::int, 1, 'creator attaches the PDF to their assignment') from u;
 
--- Another approved creator: being a creator must not reach someone else's course
 set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","role":"authenticated"}';
 select throws_ok($$ insert into public.assignments (course_id, title, due) values ('aaaaaaaa-0000-0000-0000-000000000000', 'Fake', now()) $$, '42501', null,
   'other creator cannot add to someone else''s course');
@@ -76,7 +72,6 @@ select throws_ok($$ insert into storage.objects (bucket_id, name) values ('resou
   'other creator cannot upload into someone else''s folder');
 select is((select count(*)::int from public.creators where user_id = auth.uid()), 1, 'a creator can see their own creators row');
 
--- Signed-in user who is not a creator
 set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","role":"authenticated"}';
 select throws_ok($$ insert into public.courses (name, code) values ('Fake', 'FAKE 1') $$, '42501', null,
   'non-creator cannot create a course');
@@ -97,7 +92,6 @@ select is((select count(*)::int from storage.objects), 2, 'student can read thei
 set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","role":"authenticated"}';
 select is((select count(*)::int from public.progress), 0, 'users cannot see what others marked done');
 
--- Another institution
 set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","role":"authenticated"}';
 select is((select count(*)::int from public.courses), 0, 'other institution sees no YorkU courses');
 select is((select count(*)::int from public.assignments), 0, 'other institution sees no YorkU assignments');
@@ -123,13 +117,11 @@ set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","r
 select is((select array_agg(user_id::text) from public.creators), array['55555555-5555-5555-5555-555555555555'],
   'other institution sees only its own creators');
 
--- Signed out
 set local role anon;
 select throws_ok($$ select count(*) from public.courses $$, '42501', null, 'signed-out visitors cannot read courses');
 select throws_ok($$ insert into public.progress (assignment_id) values ('bbbbbbbb-0000-0000-0000-000000000000') $$, '42501', null,
   'signed-out visitors cannot write');
 
--- A creator removed from creators loses write access at once, even to the course they own
 reset role;
 delete from public.creators;
 set local role authenticated;

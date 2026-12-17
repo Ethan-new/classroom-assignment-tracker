@@ -11,7 +11,7 @@ import { cn } from "@/lib/utils"
 import { type Assignment, type Course, type ErrorMessage, type Note, etDate, etTime, etTime24, etToISO, formatDay, splitLinks } from "@/lib/tracker"
 
 export type DialogTarget =
-  | { kind: "new"; date: string; courseId?: string } // courseId: preselected in the form
+  | { kind: "new"; date: string; courseId?: string }
   | { kind: "assignment"; item: Assignment }
   | { kind: "note"; item: Note }
 
@@ -19,11 +19,11 @@ type Props = {
   open: boolean
   target: DialogTarget | null // stays set after closing, so the content is there while the dialog fades out
   courses: Course[]
-  readOnly: boolean // the item's course belongs to someone else: view it and track progress, but don't change it
+  readOnly: boolean
   done: Set<string>
   onToggleDone: (id: string) => Promise<ErrorMessage>
   onClose: () => void
-  onSaveAssignment: (a: Assignment, file?: File, old?: Assignment) => Promise<ErrorMessage> // old: before this edit; undefined = new
+  onSaveAssignment: (a: Assignment, file?: File, old?: Assignment) => Promise<ErrorMessage>
   onSaveNote: (n: Note, isNew: boolean) => Promise<ErrorMessage>
   onDelete: (kind: "assignment" | "note", item: Assignment | Note) => Promise<ErrorMessage>
 }
@@ -58,7 +58,6 @@ export function ItemDialog({ open, target, ...props }: Props) {
   )
 }
 
-/** What students see: the item as text, with their own done mark. */
 function ItemDetails({ target, courses, done, busy, setBusy, onToggleDone }: Omit<Props, "open"> & Busy & { target: Exclude<DialogTarget, { kind: "new" }> }) {
   const [error, setError] = useState<ErrorMessage>(null)
   const a = target.kind === "assignment" ? target.item : undefined
@@ -123,7 +122,7 @@ function ItemForm({ target, courses, done, busy, setBusy, onToggleDone, onClose,
   const editing = target.kind !== "new"
   const isNote = type === "note" // the other type's fields stay in the form, hidden and disabled, so switching loses nothing typed
   const [error, setError] = useState<ErrorMessage>(null)
-  const [keepFile, setKeepFile] = useState(Boolean(a?.storagePath)) // false once its PDF is removed; applied on Save
+  const [keepFile, setKeepFile] = useState(Boolean(a?.storagePath))
 
   async function act(op: () => Promise<ErrorMessage>, close: boolean) {
     setBusy(true)
@@ -193,7 +192,6 @@ function ItemForm({ target, courses, done, busy, setBusy, onToggleDone, onClose,
           <Textarea id="text" name="text" hidden={!isNote} disabled={!isNote} aria-label="Note" required defaultValue={n?.text} placeholder="No class, review session, exam…" className={bare} />
         </div>
         <Row label="Course" id="course">
-          {/* native select; no Select in components/ui yet */}
           <div className="relative min-w-0 flex-1">
             <select
               id="course"
@@ -261,7 +259,6 @@ function ItemForm({ target, courses, done, busy, setBusy, onToggleDone, onClose,
               Delete
             </Button>
           )}
-          {/* everyone tracks their own progress, course owners included */}
           {a && (
             <Button type="button" disabled={busy} variant="ghost" onClick={() => act(() => onToggleDone(a.id), false)}>
               {done.has(a.id) ? "Mark not done" : "Mark done"}

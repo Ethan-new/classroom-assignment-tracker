@@ -57,7 +57,6 @@ select c.id, current_date + (random() * 60 - 30)::int,
   (array['No class: reading week.', 'Office hours moved to Thursday.', 'Bring a laptop to lecture.', 'Guest lecture today.', 'Review session before the midterm.'])[1 + (random() * 4)::int]
 from public.courses c, generate_series(1, 3);
 
--- Student marked most past-due assignments done.
 insert into public.progress (user_id, assignment_id)
 select '33333333-3333-3333-3333-333333333333', a.id
 from public.assignments a join public.enrollments e on e.course_id = a.course_id

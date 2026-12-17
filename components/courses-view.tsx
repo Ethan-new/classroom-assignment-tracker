@@ -13,7 +13,7 @@ import { type Assignment, type Course, type CourseLabel, type ErrorMessage, type
 
 type Props = {
   courses: Course[]
-  selectedId?: string // undefined = the first course
+  selectedId?: string
   resources: Resource[]
   assignments: Assignment[]
   done: Set<string>
@@ -46,7 +46,7 @@ export function CoursesView(props: Props) {
     // Phones stack the course under the list, often off screen: bring it into view once it has rendered.
     if (window.matchMedia("(max-width: 767px)").matches) {
       const behavior = window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth"
-      requestAnimationFrame(() => document.getElementById("course")?.scrollIntoView({ behavior }))
+      requestAnimationFrame(() => document.getElementById("course-details")?.scrollIntoView({ behavior }))
     }
   }
 
@@ -82,7 +82,7 @@ export function CoursesView(props: Props) {
       </aside>
 
       {course ? (
-        <section key={course.id} id="course" className="appear flex scroll-mt-3 flex-col gap-6 px-3 md:px-0">
+        <section key={course.id} id="course-details" className="appear flex scroll-mt-3 flex-col gap-6 px-3 md:px-0">
           <header className="flex flex-col items-start gap-2 sm:flex-row sm:gap-3">
             <div className="mr-auto">
               <h2 className="text-lg font-semibold">{course.name}</h2>
@@ -141,7 +141,6 @@ export function CoursesView(props: Props) {
               </ul>
             )}
           </div>
-          {/* owners see these even when empty, for the + */}
           {(canEdit || syllabus.length > 0) && (
             <div>
               <SectionHeader title="Syllabus">
@@ -278,7 +277,7 @@ export function CourseSearch({ enrolled, onEnroll }: { enrolled: Set<string>; on
   const [all, setAll] = useState<Course[] | null>(null)
   const [query, setQuery] = useState("")
   const [error, setError] = useState<ErrorMessage>(null)
-  // Ids sent or saved but not yet in `enrolled` (that waits for the reload), so a second click can't insert twice.
+  // Ids stay here after a successful save: `enrolled` only catches up on the reload.
   const [adding, setAdding] = useState<string[]>([])
   const results = all?.filter((c) => matchesCourse(c, query.trim()))
 
